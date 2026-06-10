@@ -1,0 +1,23 @@
+# Flutter build and tool directories
+**/build/
+**/.dart_tool/
+**/.flutter-plugins-dependencies
+**/.pub-cache/
+**/.pub/
+
+# Rust build target
+**/target/
+
+# OS/IDE files
+.DS_Store
+**/*.iml
+**/*.ipr
+**/*.iws
+.idea/
+.vscode/
+
+# Local/pairing binary info and build outputs
+**/pairing_token.bin
+**/pairing_info.txt
+**/phone-controller-server.exe
+**/app-release.apk
