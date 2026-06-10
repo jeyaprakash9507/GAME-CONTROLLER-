@@ -348,7 +348,7 @@ class _GamepadBodyState extends State<_GamepadBody> with WidgetsBindingObserver 
           // Section 1: Padlock Icon (floating fixed in top-left corner, always visible)
           Positioned(
             left: 6,
-            top: 6,
+            top: 6 + MediaQuery.of(context).padding.top,
             child: GestureDetector(
               onTap: state.toggleLock,
               child: Container(

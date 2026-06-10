@@ -120,7 +120,7 @@ async fn handle_client(
     file_receiver: Arc<file_rx::FileReceiver>,
     active_rumble_tx: Arc<std::sync::Mutex<Option<tokio::sync::mpsc::UnboundedSender<Vec<u8>>>>>,
 ) -> Result<()> {
-    socket.Control()?.SetNoDelay(true)?;
+    // socket.Control()?.SetNoDelay(true)?;
     let reader = DataReader::CreateDataReader(&socket.InputStream()?)?;
     let mut mouse_btn_state: u8 = 0;
 
