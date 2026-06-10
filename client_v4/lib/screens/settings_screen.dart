@@ -357,12 +357,7 @@ class _SensitivityTab extends StatelessWidget {
     );
   }
 
-  Widget _sliderItem({
-    required String label,
-    required int value,
-    required ValueChanged<int> onChanged,
-    String? formatVal,
-  }) {
+  Widget _sliderRow({required String label, required int value, required ValueChanged<int> onChanged, String? formatVal, double min = 0, double max = 100}) {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
       child: Column(
@@ -380,9 +375,9 @@ class _SensitivityTab extends StatelessWidget {
           ),
           Slider(
             value: value.toDouble(),
-            min: 0.0,
-            max: 100.0,
-            divisions: 100,
+            min: min,
+            max: max,
+            divisions: max.toInt(),
             activeColor: const Color(0xFF00E5FF),
             inactiveColor: Colors.white12,
             onChanged: (v) => onChanged(v.round()),
@@ -399,12 +394,12 @@ class _SensitivityTab extends StatelessWidget {
       padding: const EdgeInsets.only(bottom: 32),
       children: [
         _sectionHeader('Joystick Sensitivity & DPI'),
-        _sliderItem(
+        _sliderRow(
           label: 'Left Stick Sensitivity',
           value: state.joyLSens,
           onChanged: state.setJoyLSens,
         ),
-        _sliderItem(
+        _sliderRow(
           label: 'Right Stick Sensitivity',
           value: state.joyRSens,
           onChanged: state.setJoyRSens,
@@ -415,63 +410,74 @@ class _SensitivityTab extends StatelessWidget {
           onChanged: (_) => state.toggleMatchMouseSpeed(),
         ),
         if (!state.matchMouseSpeed)
-          _sliderItem(
+          _sliderRow(
             label: 'Right Stick Camera Sensitivity',
             value: state.cameraSens,
             onChanged: state.setCameraSens,
           ),
-        _sliderItem(
+        _sliderRow(
           label: 'Left Stick DPI',
           value: state.joyLDpi,
           onChanged: state.setJoyLDpi,
           formatVal: '${100 + (state.joyLDpi * 3)} DPI',
         ),
-        _sliderItem(
+        _sliderRow(
           label: 'Right Stick DPI',
           value: state.joyRDpi,
+          max: 1000,
           onChanged: state.setJoyRDpi,
           formatVal: '${100 + (state.joyRDpi * 3)} DPI',
         ),
-        _sliderItem(
+        const SizedBox(height: 10),
+        _sliderRow(
+          label: 'Vertical Look Limit',
+          value: state.verticalLookLimit,
+          min: 45,
+          max: 85,
+          onChanged: state.setVerticalLookLimit,
+          formatVal: '${state.verticalLookLimit}°',
+        ),
+        const SizedBox(height: 10),
+        _sliderRow(
           label: 'Stick Smoothness (L)',
           value: state.joyLSmooth,
           onChanged: state.setJoyLSmooth,
         ),
-        _sliderItem(
+        _sliderRow(
           label: 'Stick Smoothness (R)',
           value: state.joyRSmooth,
           onChanged: state.setJoyRSmooth,
         ),
 
         _sectionHeader('Motion & Gyro Sensitivity'),
-        _sliderItem(
+        _sliderRow(
           label: 'Gyro Sensitivity',
           value: state.gyroSens,
           onChanged: state.setGyroSens,
         ),
-        _sliderItem(
+        _sliderRow(
           label: 'Gyro Smoothness',
           value: state.gyroSmooth,
           onChanged: state.setGyroSmooth,
         ),
-        _sliderItem(
+        _sliderRow(
           label: 'Motion/Tilt Sensitivity',
           value: state.motionSens,
           onChanged: state.setMotionSens,
         ),
 
         _sectionHeader('Touchpad & Mouse Sensitivity'),
-        _sliderItem(
+        _sliderRow(
           label: 'Touchpad Sensitivity',
           value: state.touchpadSens,
           onChanged: state.setTouchpadSens,
         ),
-        _sliderItem(
+        _sliderRow(
           label: 'Touchpad Scroll Speed',
           value: state.touchpadScrollSpeed,
           onChanged: state.setTouchpadScrollSpeed,
         ),
-        _sliderItem(
+        _sliderRow(
           label: 'Mouse Speed',
           value: state.mouseSpeed,
           onChanged: state.setMouseSpeed,
@@ -500,7 +506,7 @@ class _ControlsTab extends StatelessWidget {
     );
   }
 
-  Widget _sliderItem({
+  Widget _sliderRow({
     required String label,
     required double value,
     required double min,
@@ -563,7 +569,7 @@ class _ControlsTab extends StatelessWidget {
       padding: const EdgeInsets.only(bottom: 32),
       children: [
         _sectionHeader('Gamepad Layout & Mapping'),
-        _sliderItem(
+        _sliderRow(
           label: 'Joystick Deadzone',
           value: state.joyDeadzone,
           min: 0.0,

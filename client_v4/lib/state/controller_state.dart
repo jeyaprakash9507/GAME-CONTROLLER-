@@ -187,7 +187,7 @@ class ControllerState extends ChangeNotifier {
 
   int _joyRDpi = 50;
   int get joyRDpi => _joyRDpi;
-  void setJoyRDpi(int v) { _joyRDpi = v.clamp(0, 100); _saveSettings(); notifyListeners(); }
+  void setJoyRDpi(int v) { _joyRDpi = v.clamp(0, 1000); _saveSettings(); notifyListeners(); }
 
   double _joyDeadzone = 0.08;
   double get joyDeadzone => _joyDeadzone;
@@ -231,6 +231,12 @@ class ControllerState extends ChangeNotifier {
   int _cameraSens = 50;
   int get cameraSens => _cameraSens;
   void setCameraSens(int v) { _cameraSens = v.clamp(0, 100); _saveSettings(); notifyListeners(); }
+
+  int _verticalLookLimit = 80;
+  int get verticalLookLimit => _verticalLookLimit;
+  void setVerticalLookLimit(int v) { _verticalLookLimit = v.clamp(45, 85); _saveSettings(); notifyListeners(); }
+
+  double _virtualPitch = 0.0;
 
   bool _matchMouseSpeed = false;
   bool get matchMouseSpeed => _matchMouseSpeed;
@@ -678,6 +684,7 @@ class ControllerState extends ChangeNotifier {
     _touchpadScrollSpeed = prefs.getInt('settings_touchpadScrollSpeed_int') ?? 50;
     _mouseSpeed = prefs.getInt('settings_mouseSpeed_int') ?? 50;
     _cameraSens = prefs.getInt('settings_cameraSens_int') ?? 50;
+    _verticalLookLimit = prefs.getInt('settings_verticalLookLimit_int') ?? 80;
     _matchMouseSpeed = prefs.getBool('settings_matchMouseSpeed') ?? false;
 
     await _loadLayoutItems();
@@ -704,6 +711,7 @@ class ControllerState extends ChangeNotifier {
     await prefs.setInt('settings_touchpadScrollSpeed_int', _touchpadScrollSpeed);
     await prefs.setInt('settings_mouseSpeed_int', _mouseSpeed);
     await prefs.setInt('settings_cameraSens_int', _cameraSens);
+    await prefs.setInt('settings_verticalLookLimit_int', _verticalLookLimit);
     await prefs.setBool('settings_matchMouseSpeed', _matchMouseSpeed);
   }
 
@@ -1000,6 +1008,18 @@ class ControllerState extends ChangeNotifier {
           double dy = _smoothedRY / magnitude;
           double maxSpeed = _matchMouseSpeed ? (mouseSpeedMultiplier * 30.0) : (_mapSens(_cameraSens) * 40.0);
           double speed = pow(normalizedMag, 2.0) * maxSpeed;
+
+          double pitchDeltaMouse = dy * 100.0 * 0.008; 
+          if (_virtualPitch + pitchDeltaMouse > _verticalLookLimit) {
+              if (pitchDeltaMouse > 0) dy = 0.0;
+              _virtualPitch = _verticalLookLimit.toDouble();
+          } else if (_virtualPitch + pitchDeltaMouse < -_verticalLookLimit) {
+              if (pitchDeltaMouse < 0) dy = 0.0;
+              _virtualPitch = -_verticalLookLimit.toDouble();
+          } else {
+              _virtualPitch += pitchDeltaMouse;
+          }
+
           sendMouseMove(dx * speed, -dy * speed);
         }
       }
@@ -1042,7 +1062,18 @@ class ControllerState extends ChangeNotifier {
     final lxClamped = _applyStickSettings(_smoothedLX, _mapSens(_joyLSens) * dpiFactorL);
     final lyClamped = _applyStickSettings(_smoothedLY, _mapSens(_joyLSens) * dpiFactorL);
     final rxClamped = _applyStickSettings(_smoothedRX, _mapSens(_joyRSens) * dpiFactorR);
-    final ryClamped = _applyStickSettings(_smoothedRY, _mapSens(_joyRSens) * dpiFactorR);
+    double ryClamped = _applyStickSettings(_smoothedRY, _mapSens(_joyRSens) * dpiFactorR);
+    
+    double pitchDelta = ryClamped * 100.0 * 0.008;
+    if (_virtualPitch + pitchDelta > _verticalLookLimit) {
+        if (pitchDelta > 0) ryClamped = 0.0; 
+        _virtualPitch = _verticalLookLimit.toDouble();
+    } else if (_virtualPitch + pitchDelta < -_verticalLookLimit) {
+        if (pitchDelta < 0) ryClamped = 0.0;
+        _virtualPitch = -_verticalLookLimit.toDouble();
+    } else {
+        _virtualPitch += pitchDelta;
+    }
     
     bd.setInt16(1,  (lxClamped * 32767).round().clamp(-32768, 32767), Endian.little);
     bd.setInt16(3,  (lyClamped * 32767).round().clamp(-32768, 32767), Endian.little);

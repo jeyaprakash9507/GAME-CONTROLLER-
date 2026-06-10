@@ -25,19 +25,26 @@ class _JoystickState extends State<Joystick> {
   static const double _knobRadius = 22;
   bool _pressed = false;
   int? _pointerId;
+  Offset _startPosition = Offset.zero;
+  bool _hasDragged = false;
 
   void _onPointerDown(PointerDownEvent e) {
     if (_pointerId != null) return;
     _pointerId = e.pointer;
+    _startPosition = e.position;
+    _hasDragged = false;
     setState(() {
       _knob = Offset.zero;
       _pressed = true;
     });
-    widget.onTapDown?.call();
   }
 
   void _onPointerMove(PointerMoveEvent e) {
     if (e.pointer != _pointerId) return;
+    final totalMove = (e.position - _startPosition).distance;
+    if (totalMove > 8) {
+      _hasDragged = true;
+    }
     // Section 2: Use d.delta (frame delta) combined with a velocity multiplier,
     // not purely positional mapping, so small fast flicks produce large values.
     const double velocityMultiplier = 1.3;
@@ -60,7 +67,12 @@ class _JoystickState extends State<Joystick> {
       _pressed = false;
     });
     widget.onMove(const JoyVector.zero());
-    widget.onTapUp?.call();
+    if (!_hasDragged) {
+      widget.onTapDown?.call();
+      Future.delayed(const Duration(milliseconds: 50), () {
+        widget.onTapUp?.call();
+      });
+    }
   }
 
   @override
