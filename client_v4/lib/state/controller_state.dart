@@ -85,9 +85,9 @@ class PerfStats {
   final int latencyMs, pktLossPct, fps, battery;
   const PerfStats({this.latencyMs=0, this.pktLossPct=0, this.fps=0, this.battery=0});
   String get quality {
-    if (latencyMs < 10 && pktLossPct == 0) return 'Excellent';
-    if (latencyMs < 30 && pktLossPct < 2)  return 'Good';
-    if (latencyMs < 60 && pktLossPct < 5)  return 'Fair';
+    if (latencyMs <= 20) return 'Excellent';
+    if (latencyMs <= 35) return 'Good';
+    if (latencyMs <= 50) return 'Fair';
     return 'Poor';
   }
 }
@@ -228,6 +228,14 @@ class ControllerState extends ChangeNotifier {
   void setMouseSpeed(int v) { _mouseSpeed = v.clamp(0, 100); _saveSettings(); notifyListeners(); }
   double get mouseSpeedMultiplier => _mapSens(_mouseSpeed) * 2.0;
 
+  int _cameraSens = 50;
+  int get cameraSens => _cameraSens;
+  void setCameraSens(int v) { _cameraSens = v.clamp(0, 100); _saveSettings(); notifyListeners(); }
+
+  bool _matchMouseSpeed = false;
+  bool get matchMouseSpeed => _matchMouseSpeed;
+  void toggleMatchMouseSpeed() { _matchMouseSpeed = !_matchMouseSpeed; _saveSettings(); notifyListeners(); }
+
   // ── Layout Editing ─────────────────────────────────────────────────────────
   bool _isLayoutEditing = false;
   bool get isLayoutEditing => _isLayoutEditing;
@@ -334,8 +342,22 @@ class ControllerState extends ChangeNotifier {
   void setLB(bool v)   => _lb = v;
   void setRB(bool v)   => _rb = v;
 
-  void buttonDown(int mask) { _buttons |=  _activeProfile.remap(mask); }
-  void buttonUp(int mask)   { _buttons &= ~_activeProfile.remap(mask); }
+  void buttonDown(int mask) {
+    final macroId = _activeProfile.macroMap[mask];
+    if (macroId != null) {
+      try {
+        final macro = _activeProfile.macros.firstWhere((m) => m.id == macroId);
+        runMacro(macro);
+        return; // intercept the normal button press
+      } catch (_) {}
+    }
+    _buttons |= _activeProfile.remap(mask);
+  }
+
+  void buttonUp(int mask) {
+    if (_activeProfile.macroMap.containsKey(mask)) return; // don't send release for macro triggers
+    _buttons &= ~_activeProfile.remap(mask);
+  }
 
   // ── Gyroscope ──────────────────────────────────────────────────────────────
   bool _gyroEnabled = false;
@@ -655,6 +677,8 @@ class ControllerState extends ChangeNotifier {
     _touchpadSens = prefs.getInt('settings_touchpadSens_int') ?? 50;
     _touchpadScrollSpeed = prefs.getInt('settings_touchpadScrollSpeed_int') ?? 50;
     _mouseSpeed = prefs.getInt('settings_mouseSpeed_int') ?? 50;
+    _cameraSens = prefs.getInt('settings_cameraSens_int') ?? 50;
+    _matchMouseSpeed = prefs.getBool('settings_matchMouseSpeed') ?? false;
 
     await _loadLayoutItems();
     await _loadLockState();
@@ -679,6 +703,8 @@ class ControllerState extends ChangeNotifier {
     await prefs.setInt('settings_touchpadSens_int', _touchpadSens);
     await prefs.setInt('settings_touchpadScrollSpeed_int', _touchpadScrollSpeed);
     await prefs.setInt('settings_mouseSpeed_int', _mouseSpeed);
+    await prefs.setInt('settings_cameraSens_int', _cameraSens);
+    await prefs.setBool('settings_matchMouseSpeed', _matchMouseSpeed);
   }
 
   Future<void> _loadLayoutItems() async {
@@ -972,7 +998,8 @@ class ControllerState extends ChangeNotifier {
           double normalizedMag = (magnitude - _joyDeadzone) / (1.0 - _joyDeadzone);
           double dx = _smoothedRX / magnitude;
           double dy = _smoothedRY / magnitude;
-          double speed = pow(normalizedMag, 1.5) * _mapSens(_joyRSens) * 15.0;
+          double maxSpeed = _matchMouseSpeed ? (mouseSpeedMultiplier * 30.0) : (_mapSens(_cameraSens) * 40.0);
+          double speed = pow(normalizedMag, 2.0) * maxSpeed;
           sendMouseMove(dx * speed, -dy * speed);
         }
       }
@@ -1001,13 +1028,8 @@ class ControllerState extends ChangeNotifier {
 
     double dpiL = 100.0 + (_joyLDpi * 3.0);
     double dpiR = 100.0 + (_joyRDpi * 3.0);
-    double dpiFactorL = 200.0 / dpiL;
-    double dpiFactorR = 200.0 / dpiR;
-    
-    lxRaw = (lxRaw * dpiFactorL).clamp(-1.0, 1.0);
-    lyRaw = (lyRaw * dpiFactorL).clamp(-1.0, 1.0);
-    rxRaw = (rxRaw * dpiFactorR).clamp(-1.0, 1.0);
-    ryRaw = (ryRaw * dpiFactorR).clamp(-1.0, 1.0);
+    double dpiFactorL = dpiL / 100.0;
+    double dpiFactorR = dpiR / 100.0;
 
     double alphaL = (_joyLSmooth / 100.0) * 0.95;
     _smoothedLX = alphaL * _smoothedLX + (1 - alphaL) * lxRaw;
@@ -1017,10 +1039,10 @@ class ControllerState extends ChangeNotifier {
     _smoothedRX = alphaR * _smoothedRX + (1 - alphaR) * rxRaw;
     _smoothedRY = alphaR * _smoothedRY + (1 - alphaR) * ryRaw;
     
-    final lxClamped = _applyStickSettings(_smoothedLX, _mapSens(_joyLSens));
-    final lyClamped = _applyStickSettings(_smoothedLY, _mapSens(_joyLSens));
-    final rxClamped = _applyStickSettings(_smoothedRX, _mapSens(_joyRSens));
-    final ryClamped = _applyStickSettings(_smoothedRY, _mapSens(_joyRSens));
+    final lxClamped = _applyStickSettings(_smoothedLX, _mapSens(_joyLSens) * dpiFactorL);
+    final lyClamped = _applyStickSettings(_smoothedLY, _mapSens(_joyLSens) * dpiFactorL);
+    final rxClamped = _applyStickSettings(_smoothedRX, _mapSens(_joyRSens) * dpiFactorR);
+    final ryClamped = _applyStickSettings(_smoothedRY, _mapSens(_joyRSens) * dpiFactorR);
     
     bd.setInt16(1,  (lxClamped * 32767).round().clamp(-32768, 32767), Endian.little);
     bd.setInt16(3,  (lyClamped * 32767).round().clamp(-32768, 32767), Endian.little);
@@ -1031,8 +1053,22 @@ class ControllerState extends ChangeNotifier {
     bd.setUint16(11, _buttons, Endian.little);
     bd.setUint8(13, _lb ? 1 : 0);
     bd.setUint8(14, _rb ? 1 : 0);
-    _rawSend(bd.buffer.asUint8List());
+    final packet = bd.buffer.asUint8List();
+    bool changed = false;
+    if (_lastGamepadPacket == null) {
+      changed = true;
+    } else {
+      for (int i = 0; i < 15; i++) {
+        if (_lastGamepadPacket![i] != packet[i]) { changed = true; break; }
+      }
+    }
+    
+    if (!changed) return;
+    _lastGamepadPacket = Uint8List.fromList(packet);
+    _rawSend(packet);
   }
+
+  Uint8List? _lastGamepadPacket;
 
   double _applyStickSettings(double val, double sensMultiplier) {
     final absVal = val.abs();

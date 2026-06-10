@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../state/controller_state.dart';
 import '../models/profile.dart';
+import 'macro_editor.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -240,10 +241,20 @@ class _MacrosTab extends StatelessWidget {
                               ],
                             ),
                           ),
-                          IconButton(
-                            icon: const Icon(Icons.delete_outline, size: 18),
-                            color: const Color(0xFFFF3D71).withOpacity(0.6),
-                            onPressed: () => _deleteMacro(context, state, i),
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              IconButton(
+                                icon: const Icon(Icons.edit, size: 18),
+                                color: Colors.white54,
+                                onPressed: () => _editMacro(context, state, i, m),
+                              ),
+                              IconButton(
+                                icon: const Icon(Icons.delete_outline, size: 18),
+                                color: const Color(0xFFFF3D71).withOpacity(0.6),
+                                onPressed: () => _deleteMacro(context, state, i),
+                              ),
+                            ],
                           ),
                         ],
                       ),
@@ -277,77 +288,58 @@ class _MacrosTab extends StatelessWidget {
     final macros = List<MacroDef>.from(profile.macros);
     macros.removeAt(macroIndex);
     final updated = Profile(
-        id: profile.id, name: profile.name, buttonMap: profile.buttonMap, macros: macros);
+        id: profile.id, name: profile.name, buttonMap: profile.buttonMap, macroMap: profile.macroMap, macros: macros);
     state.updateProfile(state.activeProfileIndex, updated);
   }
 
   Future<void> _addMacro(BuildContext context, ControllerState state) async {
-    // Simple preset macro builder — production app would have a full step editor.
-    // Here we ship 3 presets as examples.
     final result = await showDialog<MacroDef>(
       context: context,
-      builder: (ctx) => _MacroPresetsDialog(),
+      builder: (ctx) => const MacroEditorDialog(),
     );
     if (result == null) return;
     final profile = state.activeProfile;
     final macros = List<MacroDef>.from(profile.macros)..add(result);
     final updated = Profile(
-        id: profile.id, name: profile.name, buttonMap: profile.buttonMap, macros: macros);
+        id: profile.id, name: profile.name, buttonMap: profile.buttonMap, macroMap: profile.macroMap, macros: macros);
+    state.updateProfile(state.activeProfileIndex, updated);
+  }
+
+  Future<void> _editMacro(BuildContext context, ControllerState state, int index, MacroDef macro) async {
+    final result = await showDialog<MacroDef>(
+      context: context,
+      builder: (ctx) => MacroEditorDialog(initial: macro),
+    );
+    if (result == null) return;
+    final profile = state.activeProfile;
+    final macros = List<MacroDef>.from(profile.macros);
+    macros[index] = result;
+    final updated = Profile(
+        id: profile.id, name: profile.name, buttonMap: profile.buttonMap, macroMap: profile.macroMap, macros: macros);
     state.updateProfile(state.activeProfileIndex, updated);
   }
 }
 
-class _MacroPresetsDialog extends StatelessWidget {
-  final List<MacroDef> _presets = [
-    MacroDef(id: 'quick_a', label: 'Quick A×3', steps: [
-      const MacroStep(buttonMask: XBtn.a, durationMs: 80),
-      const MacroStep(buttonMask: 0,      durationMs: 60),
-      const MacroStep(buttonMask: XBtn.a, durationMs: 80),
-      const MacroStep(buttonMask: 0,      durationMs: 60),
-      const MacroStep(buttonMask: XBtn.a, durationMs: 80),
-    ]),
-    MacroDef(id: 'rb_spam', label: 'RB Spam', steps: [
-      const MacroStep(buttonMask: XBtn.b, durationMs: 50),
-      const MacroStep(buttonMask: 0,      durationMs: 30),
-      const MacroStep(buttonMask: XBtn.b, durationMs: 50),
-      const MacroStep(buttonMask: 0,      durationMs: 30),
-      const MacroStep(buttonMask: XBtn.b, durationMs: 50),
-      const MacroStep(buttonMask: 0,      durationMs: 30),
-      const MacroStep(buttonMask: XBtn.b, durationMs: 50),
-    ]),
-    MacroDef(id: 'start_back', label: 'Start+Back', steps: [
-      const MacroStep(buttonMask: XBtn.start | XBtn.back, durationMs: 200),
-    ]),
-  ];
-
-  _MacroPresetsDialog({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      backgroundColor: const Color(0xFF0D1117),
-      title: const Text('Add Macro', style: TextStyle(color: Color(0xFFFFD700), fontFamily: 'monospace')),
-      content: SizedBox(
-        width: 280,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: _presets.map((p) => ListTile(
-                leading: const Icon(Icons.flash_on, color: Color(0xFFFFD700), size: 16),
-                title: Text(p.label, style: const TextStyle(color: Colors.white)),
-                subtitle: Text('${p.steps.length} steps', style: const TextStyle(color: Colors.white38, fontSize: 11)),
-                onTap: () => Navigator.pop(context, p),
-              )).toList(),
-        ),
-      ),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-      ],
-    );
-  }
-}
 
 class _SensitivityTab extends StatelessWidget {
   const _SensitivityTab();
+
+  Widget _switchItem({
+    required String label,
+    required bool value,
+    required ValueChanged<bool> onChanged,
+  }) {
+    return SwitchListTile(
+      title: Text(label, style: const TextStyle(color: Colors.white70, fontSize: 13)),
+      value: value,
+      activeColor: const Color(0xFF00E5FF),
+      activeTrackColor: const Color(0xFF00E5FF).withOpacity(0.3),
+      inactiveThumbColor: Colors.white24,
+      inactiveTrackColor: Colors.white10,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+      onChanged: onChanged,
+    );
+  }
 
   Widget _sectionHeader(String title) {
     return Padding(
@@ -417,6 +409,17 @@ class _SensitivityTab extends StatelessWidget {
           value: state.joyRSens,
           onChanged: state.setJoyRSens,
         ),
+        _switchItem(
+          label: 'Match Mouse Speed for Camera',
+          value: state.matchMouseSpeed,
+          onChanged: (_) => state.toggleMatchMouseSpeed(),
+        ),
+        if (!state.matchMouseSpeed)
+          _sliderItem(
+            label: 'Right Stick Camera Sensitivity',
+            value: state.cameraSens,
+            onChanged: state.setCameraSens,
+          ),
         _sliderItem(
           label: 'Left Stick DPI',
           value: state.joyLDpi,

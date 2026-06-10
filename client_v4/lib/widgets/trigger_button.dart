@@ -13,8 +13,11 @@ class TriggerButton extends StatefulWidget {
 class _TriggerButtonState extends State<TriggerButton> {
   double _value = 0.0;
   bool _pressed = false;
+  int? _pointerId;
 
-  void _pointerDown() {
+  void _pointerDown(PointerDownEvent e) {
+    if (_pointerId != null) return;
+    _pointerId = e.pointer;
     setState(() {
       _pressed = true;
       _value = 1.0;
@@ -23,6 +26,7 @@ class _TriggerButtonState extends State<TriggerButton> {
   }
 
   void _pointerMove(PointerMoveEvent e) {
+    if (e.pointer != _pointerId) return;
     if (widget.isDigital) return;
     // Section 3: drag analog value
     setState(() {
@@ -31,7 +35,9 @@ class _TriggerButtonState extends State<TriggerButton> {
     widget.onChanged(_value);
   }
 
-  void _pointerUp() {
+  void _pointerUp(PointerEvent e) {
+    if (e.pointer != _pointerId) return;
+    _pointerId = null;
     setState(() {
       _pressed = false;
       _value = 0.0;
@@ -44,10 +50,10 @@ class _TriggerButtonState extends State<TriggerButton> {
     final bool active = widget.isDigital ? _pressed : _value > 0.01;
     return Listener(
       behavior: HitTestBehavior.opaque,
-      onPointerDown: (_) => _pointerDown(),
+      onPointerDown: _pointerDown,
       onPointerMove: _pointerMove,
-      onPointerUp: (_) => _pointerUp(),
-      onPointerCancel: (_) => _pointerUp(),
+      onPointerUp: _pointerUp,
+      onPointerCancel: _pointerUp,
       child: SizedBox(
         width: 60, // Minimum tappable width
         height: 48, // Minimum tappable height (48 logical pixels)

@@ -21,21 +21,28 @@ class ActionButton extends StatefulWidget {
 
 class _ActionButtonState extends State<ActionButton> {
   bool _pressed = false;
+  int? _pointerId;
 
   @override
   Widget build(BuildContext context) {
     final activeColor = widget.color;
     return Listener(
       behavior: HitTestBehavior.opaque,
-      onPointerDown: (_) {
+      onPointerDown: (e) {
+        if (_pointerId != null) return;
+        _pointerId = e.pointer;
         setState(() => _pressed = true);
         widget.onButton(widget.mask, true);
       },
-      onPointerUp: (_) {
+      onPointerUp: (e) {
+        if (e.pointer != _pointerId) return;
+        _pointerId = null;
         setState(() => _pressed = false);
         widget.onButton(widget.mask, false);
       },
-      onPointerCancel: (_) {
+      onPointerCancel: (e) {
+        if (e.pointer != _pointerId) return;
+        _pointerId = null;
         setState(() => _pressed = false);
         widget.onButton(widget.mask, false);
       },

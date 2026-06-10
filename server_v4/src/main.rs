@@ -139,8 +139,7 @@ async fn handle_client(
     info!("Handling client: {}", device_key);
 
     let mut last_fps_time = std::time::Instant::now();
-    let mut packet_count: u8 = 0;
-    let mut current_fps: u8 = 60;
+    let mut current_fps: u8 = 0;
 
     // Create the outbound message channel for stats and rumble
     let (tx_out, mut rx_out) = tokio::sync::mpsc::unbounded_channel::<Vec<u8>>();
@@ -178,6 +177,10 @@ async fn handle_client(
     });
 
     let run_loop = async {
+        unsafe {
+            use windows::Win32::System::Threading::{SetThreadPriority, GetCurrentThread, THREAD_PRIORITY_TIME_CRITICAL};
+            let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+        }
         loop {
             // Read 2-byte length header
             let load_result = reader.LoadAsync(2)?.await;
@@ -211,38 +214,19 @@ async fn handle_client(
 
             match parse_payload(ptype, &payload) {
                 Ok(Some(Packet::Stats(timestamp))) => {
-                    packet_count = packet_count.saturating_add(1);
-                    if last_fps_time.elapsed().as_secs() >= 1 {
-                        current_fps = packet_count;
-                        packet_count = 0;
-                        last_fps_time = std::time::Instant::now();
-                    }
-
                     let mut reply_pkt = vec![PKT_STATS];
                     reply_pkt.extend_from_slice(&timestamp.to_le_bytes());
                     reply_pkt.push(0); // packet loss %
-                    reply_pkt.push(current_fps);
+                    reply_pkt.push(0); // FPS
                     reply_pkt.push(0); // battery
                     reply_pkt.extend_from_slice(&[0u8; 5]); // reserved
                     
                     let _ = tx_out.send(reply_pkt);
                 }
                 Ok(Some(Packet::Gamepad(gp))) => {
-                    packet_count = packet_count.saturating_add(1);
-                    if last_fps_time.elapsed().as_secs() >= 1 {
-                        current_fps = packet_count;
-                        packet_count = 0;
-                        last_fps_time = std::time::Instant::now();
-                    }
                     let _ = input_tx.try_send(ControlMsg::Gamepad(gp));
                 }
                 Ok(Some(Packet::Mouse(mp))) => {
-                    packet_count = packet_count.saturating_add(1);
-                    if last_fps_time.elapsed().as_secs() >= 1 {
-                        current_fps = packet_count;
-                        packet_count = 0;
-                        last_fps_time = std::time::Instant::now();
-                    }
                     if mp.dx != 0 || mp.dy != 0 {
                         input::mouse_move(mp.dx as i32, mp.dy as i32);
                     }
@@ -250,21 +234,9 @@ async fn handle_client(
                     mouse_btn_state = mp.buttons;
                 }
                 Ok(Some(Packet::Keyboard(kp))) => {
-                    packet_count = packet_count.saturating_add(1);
-                    if last_fps_time.elapsed().as_secs() >= 1 {
-                        current_fps = packet_count;
-                        packet_count = 0;
-                        last_fps_time = std::time::Instant::now();
-                    }
                     input::key_event(kp.vk_code, kp.action == 1);
                 }
                 Ok(Some(Packet::Gesture(gp))) => {
-                    packet_count = packet_count.saturating_add(1);
-                    if last_fps_time.elapsed().as_secs() >= 1 {
-                        current_fps = packet_count;
-                        packet_count = 0;
-                        last_fps_time = std::time::Instant::now();
-                    }
                     input::apply_gesture(gp.kind, gp.dx, gp.dy);
                 }
                 Ok(Some(Packet::Clipboard(cp))) => {

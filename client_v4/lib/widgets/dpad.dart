@@ -43,20 +43,27 @@ class DPadArrow extends StatefulWidget {
 
 class _DPadArrowState extends State<DPadArrow> {
   bool _pressed = false;
+  int? _pointerId;
 
   @override
   Widget build(BuildContext context) {
     return Listener(
       behavior: HitTestBehavior.opaque,
-      onPointerDown: (_) {
+      onPointerDown: (e) {
+        if (_pointerId != null) return;
+        _pointerId = e.pointer;
         setState(() => _pressed = true);
         widget.onDirectionChanged(widget.mask, true);
       },
-      onPointerUp: (_) {
+      onPointerUp: (e) {
+        if (e.pointer != _pointerId) return;
+        _pointerId = null;
         setState(() => _pressed = false);
         widget.onDirectionChanged(widget.mask, false);
       },
-      onPointerCancel: (_) {
+      onPointerCancel: (e) {
+        if (e.pointer != _pointerId) return;
+        _pointerId = null;
         setState(() => _pressed = false);
         widget.onDirectionChanged(widget.mask, false);
       },

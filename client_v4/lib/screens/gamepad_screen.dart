@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
+import '../models/profile.dart';
 import '../state/controller_state.dart';
 import '../widgets/joystick.dart';
 import '../widgets/dpad.dart';
@@ -126,6 +127,62 @@ class _GamepadBodyState extends State<_GamepadBody> with WidgetsBindingObserver 
             child: const Text('DONE', style: TextStyle(color: Color(0xFF00E5FF), fontWeight: FontWeight.bold)),
           ),
         ],
+      ),
+    );
+  }
+
+  void _showMacroAssignDialog(BuildContext context, ControllerState state, String id) {
+    int? mask;
+    switch(id) {
+      case 'a': mask = XBtn.a; break;
+      case 'b': mask = XBtn.b; break;
+      case 'x': mask = XBtn.x; break;
+      case 'y': mask = XBtn.y; break;
+      case 'start': mask = XBtn.start; break;
+      case 'back': mask = XBtn.back; break;
+      case 'leftJoy': mask = XBtn.thumbL; break;
+      case 'rightJoy': mask = XBtn.thumbR; break;
+    }
+    if (mask == null) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Cannot assign macros to this control.')));
+      return;
+    }
+
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF0D1117),
+        title: Text('Assign Macro to ${id.toUpperCase()}', style: const TextStyle(color: Color(0xFF00E5FF), fontFamily: 'monospace')),
+        content: SizedBox(
+          width: 280,
+          child: ListView(
+            shrinkWrap: true,
+            children: [
+              ListTile(
+                title: const Text('None (Clear Macro)', style: TextStyle(color: Colors.white)),
+                onTap: () {
+                  final profile = state.activeProfile;
+                  final newMap = Map<int, String>.from(profile.macroMap)..remove(mask);
+                  final updated = Profile(id: profile.id, name: profile.name, buttonMap: profile.buttonMap, macroMap: newMap, macros: profile.macros);
+                  state.updateProfile(state.activeProfileIndex, updated);
+                  Navigator.pop(ctx);
+                },
+              ),
+              const Divider(color: Colors.white12),
+              ...state.activeProfile.macros.map((m) => ListTile(
+                title: Text(m.label, style: const TextStyle(color: Colors.white)),
+                onTap: () {
+                  final profile = state.activeProfile;
+                  final newMap = Map<int, String>.from(profile.macroMap);
+                  newMap[mask!] = m.id;
+                  final updated = Profile(id: profile.id, name: profile.name, buttonMap: profile.buttonMap, macroMap: newMap, macros: profile.macros);
+                  state.updateProfile(state.activeProfileIndex, updated);
+                  Navigator.pop(ctx);
+                },
+              )),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -312,6 +369,9 @@ class _GamepadBodyState extends State<_GamepadBody> with WidgetsBindingObserver 
                                     : null,
                                 onTap: state.isLayoutEditing
                                     ? () => _showItemEditDialog(context, state, id, itemData)
+                                    : null,
+                                onLongPress: (!state.isLayoutEditing && !state.isLocked)
+                                    ? () => _showMacroAssignDialog(context, state, id)
                                     : null,
                                 child: LayoutItemWrapper(
                                   id: id,
@@ -831,20 +891,27 @@ class _HomeButton extends StatefulWidget {
 
 class _HomeButtonState extends State<_HomeButton> {
   bool _pressed = false;
+  int? _pointerId;
 
   @override
   Widget build(BuildContext context) {
     return Listener(
       behavior: HitTestBehavior.opaque,
-      onPointerDown: (_) {
+      onPointerDown: (e) {
+        if (_pointerId != null) return;
+        _pointerId = e.pointer;
         setState(() => _pressed = true);
         widget.onTap();
       },
-      onPointerUp: (_) {
+      onPointerUp: (e) {
+        if (e.pointer != _pointerId) return;
+        _pointerId = null;
         setState(() => _pressed = false);
         widget.onRelease();
       },
-      onPointerCancel: (_) {
+      onPointerCancel: (e) {
+        if (e.pointer != _pointerId) return;
+        _pointerId = null;
         setState(() => _pressed = false);
         widget.onRelease();
       },
@@ -874,20 +941,27 @@ class _CenterButton extends StatefulWidget {
 
 class _CenterButtonState extends State<_CenterButton> {
   bool _pressed = false;
+  int? _pointerId;
 
   @override
   Widget build(BuildContext context) {
     return Listener(
       behavior: HitTestBehavior.opaque,
-      onPointerDown: (_) {
+      onPointerDown: (e) {
+        if (_pointerId != null) return;
+        _pointerId = e.pointer;
         setState(() => _pressed = true);
         widget.onTap();
       },
-      onPointerUp: (_) {
+      onPointerUp: (e) {
+        if (e.pointer != _pointerId) return;
+        _pointerId = null;
         setState(() => _pressed = false);
         widget.onRelease();
       },
-      onPointerCancel: (_) {
+      onPointerCancel: (e) {
+        if (e.pointer != _pointerId) return;
+        _pointerId = null;
         setState(() => _pressed = false);
         widget.onRelease();
       },

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import '../state/controller_state.dart';
 
 /// A named set of button remappings + macros.
 class Profile {
@@ -8,16 +9,44 @@ class Profile {
   Map<int, int> buttonMap;
   List<MacroDef> macros;
 
+  Map<int, String> macroMap;
+
   Profile({
     required this.id,
     required this.name,
     Map<int, int>? buttonMap,
+    Map<int, String>? macroMap,
     List<MacroDef>? macros,
   })  : buttonMap = buttonMap ?? {},
+        macroMap = macroMap ?? {},
         macros = macros ?? [];
 
   Profile.defaults(String id, String name)
-      : this(id: id, name: name);
+      : this(
+          id: id,
+          name: name,
+          macros: [
+            MacroDef(id: 'quick_a', label: 'Quick A×3', steps: [
+              const MacroStep(buttonMask: XBtn.a, durationMs: 80),
+              const MacroStep(buttonMask: 0,      durationMs: 60),
+              const MacroStep(buttonMask: XBtn.a, durationMs: 80),
+              const MacroStep(buttonMask: 0,      durationMs: 60),
+              const MacroStep(buttonMask: XBtn.a, durationMs: 80),
+            ]),
+            MacroDef(id: 'rb_spam', label: 'RB Spam', steps: [
+              const MacroStep(buttonMask: XBtn.b, durationMs: 50),
+              const MacroStep(buttonMask: 0,      durationMs: 30),
+              const MacroStep(buttonMask: XBtn.b, durationMs: 50),
+              const MacroStep(buttonMask: 0,      durationMs: 30),
+              const MacroStep(buttonMask: XBtn.b, durationMs: 50),
+              const MacroStep(buttonMask: 0,      durationMs: 30),
+              const MacroStep(buttonMask: XBtn.b, durationMs: 50),
+            ]),
+            MacroDef(id: 'start_back', label: 'Start+Back', steps: [
+              const MacroStep(buttonMask: XBtn.start | XBtn.back, durationMs: 200),
+            ]),
+          ],
+        );
 
   /// Apply remapping to a button mask.
   int remap(int mask) {
@@ -35,6 +64,7 @@ class Profile {
         'id': id,
         'name': name,
         'buttonMap': buttonMap.map((k, v) => MapEntry(k.toString(), v)),
+        'macroMap': macroMap.map((k, v) => MapEntry(k.toString(), v)),
         'macros': macros.map((m) => m.toJson()).toList(),
       };
 
@@ -43,6 +73,8 @@ class Profile {
         name: j['name'],
         buttonMap: (j['buttonMap'] as Map<String, dynamic>? ?? {})
             .map((k, v) => MapEntry(int.parse(k), v as int)),
+        macroMap: (j['macroMap'] as Map<String, dynamic>? ?? {})
+            .map((k, v) => MapEntry(int.parse(k), v as String)),
         macros: (j['macros'] as List<dynamic>? ?? [])
             .map((m) => MacroDef.fromJson(m as Map<String, dynamic>))
             .toList(),

@@ -24,16 +24,24 @@ class _JoystickState extends State<Joystick> {
   static const double _radius = 52;
   static const double _knobRadius = 22;
   bool _pressed = false;
+  int? _pointerId;
 
-  void _onPanStart(DragStartDetails d) {
-    setState(() => _knob = Offset.zero);
+  void _onPointerDown(PointerDownEvent e) {
+    if (_pointerId != null) return;
+    _pointerId = e.pointer;
+    setState(() {
+      _knob = Offset.zero;
+      _pressed = true;
+    });
+    widget.onTapDown?.call();
   }
 
-  void _onPanUpdate(DragUpdateDetails d) {
+  void _onPointerMove(PointerMoveEvent e) {
+    if (e.pointer != _pointerId) return;
     // Section 2: Use d.delta (frame delta) combined with a velocity multiplier,
     // not purely positional mapping, so small fast flicks produce large values.
     const double velocityMultiplier = 1.3;
-    final targetKnob = _knob + d.delta * velocityMultiplier;
+    final targetKnob = _knob + e.delta * velocityMultiplier;
     final dist = targetKnob.distance;
     final clamped = dist > _radius ? targetKnob * (_radius / dist) : targetKnob;
     
@@ -44,37 +52,25 @@ class _JoystickState extends State<Joystick> {
     ));
   }
 
-  void _onPanEnd() {
-    setState(() => _knob = Offset.zero);
+  void _onPointerUp(PointerEvent e) {
+    if (e.pointer != _pointerId) return;
+    _pointerId = null;
+    setState(() {
+      _knob = Offset.zero;
+      _pressed = false;
+    });
     widget.onMove(const JoyVector.zero());
-    // Also ensure stick click is released if it was held
-    if (_pressed) {
-      setState(() => _pressed = false);
-      widget.onTapUp?.call();
-    }
-  }
-
-  void _tapDown() {
-    setState(() => _pressed = true);
-    widget.onTapDown?.call();
-  }
-
-  void _tapUp() {
-    setState(() => _pressed = false);
     widget.onTapUp?.call();
   }
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    return Listener(
       behavior: HitTestBehavior.opaque,
-      onPanStart: _onPanStart,
-      onPanUpdate: _onPanUpdate,
-      onPanEnd: (_) => _onPanEnd(),
-      onPanCancel: _onPanEnd,
-      onTapDown: (_) => _tapDown(),
-      onTapUp: (_) => _tapUp(),
-      onTapCancel: _tapUp,
+      onPointerDown: _onPointerDown,
+      onPointerMove: _onPointerMove,
+      onPointerUp: _onPointerUp,
+      onPointerCancel: _onPointerUp,
       child: SizedBox(
         width: _radius * 2,
         height: _radius * 2,

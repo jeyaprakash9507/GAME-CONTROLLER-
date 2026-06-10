@@ -57,8 +57,7 @@ class PerfDashboard extends StatelessWidget {
           const SizedBox(height: 6),
           _Row('LATENCY', '${stats.latencyMs} ms',       qualityColor),
           _Row('PKT LOSS', '${stats.pktLossPct}%',        Colors.white54),
-          _Row('GAME FPS', '${stats.fps}',                Colors.white54),
-          _Row('BATTERY',  '${state.batteryLevel}%',       Colors.white54),
+          _Row('GAME FPS', stats.fps > 0 ? '${stats.fps}' : 'N/A', Colors.white54),
         ]),
       ),
     );
