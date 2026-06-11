@@ -185,15 +185,15 @@ class ControllerState extends ChangeNotifier {
   int get joyLDpi => _joyLDpi;
   void setJoyLDpi(int v) { _joyLDpi = v.clamp(0, 100); _saveSettings(); notifyListeners(); }
 
-  int _joyRDpi = 50;
+  int _joyRDpi = 3200;  // stores actual DPI value (100–10000)
   int get joyRDpi => _joyRDpi;
-  void setJoyRDpi(int v) { _joyRDpi = v.clamp(0, 1000); _saveSettings(); notifyListeners(); }
+  void setJoyRDpi(int v) { _joyRDpi = v.clamp(100, 10000); _saveSettings(); notifyListeners(); }
 
   double _joyDeadzone = 0.08;
   double get joyDeadzone => _joyDeadzone;
   void setJoyDeadzone(double v) { _joyDeadzone = v; _saveSettings(); notifyListeners(); }
 
-  bool _rStickMapsToMouse = false;
+  bool _rStickMapsToMouse = true;  // default ON — sends mouse delta events for camera
   bool get rStickMapsToMouse => _rStickMapsToMouse;
   void toggleRStickMapsToMouse() { _rStickMapsToMouse = !_rStickMapsToMouse; _saveSettings(); notifyListeners(); }
 
@@ -673,9 +673,9 @@ class ControllerState extends ChangeNotifier {
     _joyLSmooth = prefs.getInt('settings_joyLSmooth_int') ?? 0;
     _joyRSmooth = prefs.getInt('settings_joyRSmooth_int') ?? 0;
     _joyLDpi = prefs.getInt('settings_joyLDpi_int') ?? 50;
-    _joyRDpi = prefs.getInt('settings_joyRDpi_int') ?? 50;
+    _joyRDpi = (prefs.getInt('settings_joyRDpi_int') ?? 3200).clamp(100, 10000);
     _joyDeadzone = prefs.getDouble('settings_joyDeadzone') ?? 0.08;
-    _rStickMapsToMouse = prefs.getBool('settings_rStickMapsToMouse') ?? false;
+    _rStickMapsToMouse = prefs.getBool('settings_rStickMapsToMouse') ?? true;
     _gyroSens = prefs.getInt('settings_gyroSens_int') ?? 50;
     _gyroSmooth = prefs.getInt('settings_gyroSmooth_int') ?? 30;
     _gyroMapsToMouse = prefs.getBool('settings_gyroMapsToMouse') ?? false;
@@ -978,6 +978,11 @@ class ControllerState extends ChangeNotifier {
   double _smoothedLX = 0.0, _smoothedLY = 0.0;
   double _smoothedRX = 0.0, _smoothedRY = 0.0;
 
+  // Camera mouse accumulator — sub-pixel precision for right stick mouse mode
+  double _cameraAccumX = 0.0;
+  double _cameraAccumY = 0.0;
+  DateTime? _lastCameraSendTime;
+
   double _mapSens(int val) {
     if (val <= 50) {
       return 0.1 + (val / 50.0) * 0.9;
@@ -989,40 +994,6 @@ class ControllerState extends ChangeNotifier {
   void _send() {
     if (_connection == null || !_connection!.isConnected) return;
     if (_mode == InputMode.gamepad) {
-      if (_rStickMapsToMouse && (_rightStick.dx != 0 || _rightStick.dy != 0)) {
-        double rx = _rightStick.dx;
-        double ry = _rightStick.dy;
-        double dpiR = 100.0 + (_joyRDpi * 3.0);
-        double dpiFactorR = 200.0 / dpiR;
-        rx = (rx * dpiFactorR).clamp(-1.0, 1.0);
-        ry = (ry * dpiFactorR).clamp(-1.0, 1.0);
-
-        double alphaR = (_joyRSmooth / 100.0) * 0.95;
-        _smoothedRX = alphaR * _smoothedRX + (1 - alphaR) * rx;
-        _smoothedRY = alphaR * _smoothedRY + (1 - alphaR) * ry;
-
-        double magnitude = sqrt(_smoothedRX * _smoothedRX + _smoothedRY * _smoothedRY);
-        if (magnitude > _joyDeadzone) {
-          double normalizedMag = (magnitude - _joyDeadzone) / (1.0 - _joyDeadzone);
-          double dx = _smoothedRX / magnitude;
-          double dy = _smoothedRY / magnitude;
-          double maxSpeed = _matchMouseSpeed ? (mouseSpeedMultiplier * 30.0) : (_mapSens(_cameraSens) * 40.0);
-          double speed = pow(normalizedMag, 2.0) * maxSpeed;
-
-          double pitchDeltaMouse = dy * 100.0 * 0.008; 
-          if (_virtualPitch + pitchDeltaMouse > _verticalLookLimit) {
-              if (pitchDeltaMouse > 0) dy = 0.0;
-              _virtualPitch = _verticalLookLimit.toDouble();
-          } else if (_virtualPitch + pitchDeltaMouse < -_verticalLookLimit) {
-              if (pitchDeltaMouse < 0) dy = 0.0;
-              _virtualPitch = -_verticalLookLimit.toDouble();
-          } else {
-              _virtualPitch += pitchDeltaMouse;
-          }
-
-          sendMouseMove(dx * speed, -dy * speed);
-        }
-      }
       _sendGamepadPacket();
     }
   }
@@ -1038,13 +1009,13 @@ class ControllerState extends ChangeNotifier {
   }
 
   void _sendGamepadPacket() {
-    final bd = ByteData(15); // type(1) + payload(14)
+    final bd = ByteData(18); // type(1) + payload(17)
     bd.setUint8(0, 0x00);   // PKT_GAMEPAD
     
     double lxRaw = _leftStick.dx;
     double lyRaw = _leftStick.dy;
-    double rxRaw = _rStickMapsToMouse ? 0.0 : _rightStick.dx;
-    double ryRaw = _rStickMapsToMouse ? 0.0 : _rightStick.dy;
+    double rxRaw = _rightStick.dx;
+    double ryRaw = _rightStick.dy;
 
     double dpiL = 100.0 + (_joyLDpi * 3.0);
     double dpiR = 100.0 + (_joyRDpi * 3.0);
@@ -1061,35 +1032,48 @@ class ControllerState extends ChangeNotifier {
     
     final lxClamped = _applyStickSettings(_smoothedLX, _mapSens(_joyLSens) * dpiFactorL);
     final lyClamped = _applyStickSettings(_smoothedLY, _mapSens(_joyLSens) * dpiFactorL);
-    final rxClamped = _applyStickSettings(_smoothedRX, _mapSens(_joyRSens) * dpiFactorR);
-    double ryClamped = _applyStickSettings(_smoothedRY, _mapSens(_joyRSens) * dpiFactorR);
     
-    double pitchDelta = ryClamped * 100.0 * 0.008;
-    if (_virtualPitch + pitchDelta > _verticalLookLimit) {
-        if (pitchDelta > 0) ryClamped = 0.0; 
-        _virtualPitch = _verticalLookLimit.toDouble();
-    } else if (_virtualPitch + pitchDelta < -_verticalLookLimit) {
-        if (pitchDelta < 0) ryClamped = 0.0;
-        _virtualPitch = -_verticalLookLimit.toDouble();
+    double rxFinal;
+    double ryFinal;
+    if (_rStickMapsToMouse) {
+      // Send raw stick values directly (unprocessed/unclamped) so the server can apply
+      // the exact formula: deadzone -> quadratic curve -> DPI * dt -> mouse delta.
+      rxFinal = rxRaw;
+      ryFinal = ryRaw;
     } else {
-        _virtualPitch += pitchDelta;
+      rxFinal = _applyStickSettings(_smoothedRX, _mapSens(_joyRSens) * dpiFactorR);
+      ryFinal = _applyStickSettings(_smoothedRY, _mapSens(_joyRSens) * dpiFactorR);
+      
+      double pitchDelta = ryFinal * 100.0 * 0.008;
+      if (_virtualPitch + pitchDelta > _verticalLookLimit) {
+          if (pitchDelta > 0) ryFinal = 0.0; 
+          _virtualPitch = _verticalLookLimit.toDouble();
+      } else if (_virtualPitch + pitchDelta < -_verticalLookLimit) {
+          if (pitchDelta < 0) ryFinal = 0.0;
+          _virtualPitch = -_verticalLookLimit.toDouble();
+      } else {
+          _virtualPitch += pitchDelta;
+      }
     }
     
     bd.setInt16(1,  (lxClamped * 32767).round().clamp(-32768, 32767), Endian.little);
     bd.setInt16(3,  (lyClamped * 32767).round().clamp(-32768, 32767), Endian.little);
-    bd.setInt16(5,  (rxClamped * 32767).round().clamp(-32768, 32767), Endian.little);
-    bd.setInt16(7,  (ryClamped * 32767).round().clamp(-32768, 32767), Endian.little);
+    bd.setInt16(5,  (rxFinal * 32767).round().clamp(-32768, 32767), Endian.little);
+    bd.setInt16(7,  (ryFinal * 32767).round().clamp(-32768, 32767), Endian.little);
     bd.setUint8(9,  (_lt * 255).round().clamp(0, 255));
     bd.setUint8(10, (_rt * 255).round().clamp(0, 255));
     bd.setUint16(11, _buttons, Endian.little);
     bd.setUint8(13, _lb ? 1 : 0);
     bd.setUint8(14, _rb ? 1 : 0);
+    bd.setUint8(15, _rStickMapsToMouse ? 1 : 0);
+    bd.setUint16(16, _joyRDpi, Endian.little);
+    
     final packet = bd.buffer.asUint8List();
     bool changed = false;
     if (_lastGamepadPacket == null) {
       changed = true;
     } else {
-      for (int i = 0; i < 15; i++) {
+      for (int i = 0; i < 18; i++) {
         if (_lastGamepadPacket![i] != packet[i]) { changed = true; break; }
       }
     }

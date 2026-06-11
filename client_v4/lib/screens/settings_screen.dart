@@ -422,11 +422,12 @@ class _SensitivityTab extends StatelessWidget {
           formatVal: '${100 + (state.joyLDpi * 3)} DPI',
         ),
         _sliderRow(
-          label: 'Right Stick DPI',
+          label: 'Right Stick Camera DPI',
           value: state.joyRDpi,
-          max: 1000,
+          min: 100,
+          max: 10000,
           onChanged: state.setJoyRDpi,
-          formatVal: '${100 + (state.joyRDpi * 3)} DPI',
+          formatVal: '${state.joyRDpi} DPI',
         ),
         const SizedBox(height: 10),
         _sliderRow(
@@ -578,7 +579,7 @@ class _ControlsTab extends StatelessWidget {
           onChanged: state.setJoyDeadzone,
         ),
         _switchItem(
-          label: 'Right Stick Maps to Mouse',
+          label: 'Stick as Mouse (Camera)',
           value: state.rStickMapsToMouse,
           onChanged: (_) => state.toggleRStickMapsToMouse(),
         ),

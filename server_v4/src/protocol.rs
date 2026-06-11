@@ -72,7 +72,7 @@ pub const PKT_FILE_DONE: u8 = 0x08;  // V4
 // Packet structure sizes
 pub const PACKET_HEADER:     usize = 5;  // token(4) + type(1)  [unencrypted]
 pub const ENC_PACKET_HEADER: usize = 24; // token(4) + nonce(12) + hmac8(8)  [encrypted, header before ciphertext]
-pub const GAMEPAD_PAYLOAD:   usize = 14;
+pub const GAMEPAD_PAYLOAD:   usize = 17;
 pub const MOUSE_PAYLOAD:     usize = 5;
 pub const KEYBOARD_PAYLOAD:  usize = 2;
 pub const GESTURE_PAYLOAD:   usize = 3;
@@ -94,6 +94,8 @@ pub struct GamepadPayload {
     pub lt: u8,  pub rt: u8,
     pub buttons: u16,
     pub lb: bool, pub rb: bool,
+    pub r_stick_maps_to_mouse: bool,
+    pub joy_r_dpi: u16,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -167,6 +169,8 @@ pub fn parse_payload(pkt_type: u8, payload: &[u8]) -> Result<Option<Packet>> {
                 buttons: u16::from_le_bytes([payload[10], payload[11]]),
                 lb: payload[12] == 1,
                 rb: payload[13] == 1,
+                r_stick_maps_to_mouse: payload[14] == 1,
+                joy_r_dpi: u16::from_le_bytes([payload[15], payload[16]]),
             })))
         }
         PKT_MOUSE => {

@@ -299,19 +299,16 @@ fn controller_thread(
     let pad = Arc::new(Mutex::new(pad));
     let mut gamepad = XGamepad::default();
 
+    let mut accum_x = 0.0;
+    let mut accum_y = 0.0;
+    let mut last_update_time = std::time::Instant::now();
+    let mut last_gp: Option<GamepadPayload> = None;
+
     loop {
+        let mut current_gp = None;
         match input_rx.recv() {
             Ok(ControlMsg::Gamepad(gp)) => {
-                gamepad.thumb_lx = gp.lx;
-                gamepad.thumb_ly = gp.ly;
-                gamepad.thumb_rx = gp.rx;
-                gamepad.thumb_ry = gp.ry;
-                gamepad.left_trigger = gp.lt;
-                gamepad.right_trigger = gp.rt;
-                let mut btns = XButtons(gp.buttons);
-                if gp.lb { btns.raw |= XButtons::LB; }
-                if gp.rb { btns.raw |= XButtons::RB; }
-                gamepad.buttons = btns;
+                current_gp = Some(gp);
             }
             Err(std::sync::mpsc::RecvError) => return,
         }
@@ -319,21 +316,79 @@ fn controller_thread(
         loop {
             match input_rx.try_recv() {
                 Ok(ControlMsg::Gamepad(gp)) => {
-                    gamepad.thumb_lx = gp.lx;
-                    gamepad.thumb_ly = gp.ly;
-                    gamepad.thumb_rx = gp.rx;
-                    gamepad.thumb_ry = gp.ry;
-                    gamepad.left_trigger = gp.lt;
-                    gamepad.right_trigger = gp.rt;
-                    let mut btns = XButtons(gp.buttons);
-                    if gp.lb { btns.raw |= XButtons::LB; }
-                    if gp.rb { btns.raw |= XButtons::RB; }
-                    gamepad.buttons = btns;
+                    current_gp = Some(gp);
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => break,
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => return,
             }
         }
+
+        if let Some(gp) = current_gp {
+            gamepad.thumb_lx = gp.lx;
+            gamepad.thumb_ly = gp.ly;
+            gamepad.left_trigger = gp.lt;
+            gamepad.right_trigger = gp.rt;
+            let mut btns = XButtons(gp.buttons);
+            if gp.lb { btns.raw |= XButtons::LB; }
+            if gp.rb { btns.raw |= XButtons::RB; }
+            gamepad.buttons = btns;
+
+            if gp.r_stick_maps_to_mouse {
+                gamepad.thumb_rx = 0;
+                gamepad.thumb_ry = 0;
+            } else {
+                gamepad.thumb_rx = gp.rx;
+                gamepad.thumb_ry = gp.ry;
+            }
+
+            last_gp = Some(gp);
+        }
+
+        let now = std::time::Instant::now();
+        let dt = now.duration_since(last_update_time).as_secs_f64();
+        last_update_time = now;
+        let safe_dt = dt.clamp(0.001, 0.050);
+
+        if let Some(gp) = last_gp {
+            if gp.r_stick_maps_to_mouse {
+                let stick_x = gp.rx as f64 / 32767.0;
+                let stick_y = gp.ry as f64 / 32767.0;
+
+                let magnitude = (stick_x * stick_x + stick_y * stick_y).sqrt();
+                let deadzone = 0.08;
+
+                if magnitude > deadzone {
+                    let normalized_mag = (magnitude - deadzone) / (1.0 - deadzone);
+                    let dir_x = stick_x / magnitude;
+                    let dir_y = stick_y / magnitude;
+
+                    let curved_mag = normalized_mag * normalized_mag;
+
+                    let pixels_x = dir_x * curved_mag * gp.joy_r_dpi as f64 * safe_dt;
+                    let pixels_y = -dir_y * curved_mag * gp.joy_r_dpi as f64 * safe_dt;
+
+                    accum_x += pixels_x;
+                    accum_y += pixels_y;
+
+                    let dx = accum_x.trunc() as i32;
+                    let dy = accum_y.trunc() as i32;
+
+                    accum_x -= dx as f64;
+                    accum_y -= dy as f64;
+
+                    if dx != 0 || dy != 0 {
+                        input::mouse_move(dx, dy);
+                    }
+                } else {
+                    accum_x = 0.0;
+                    accum_y = 0.0;
+                }
+            } else {
+                accum_x = 0.0;
+                accum_y = 0.0;
+            }
+        }
+
         if let Ok(mut p) = pad.lock() {
             if let Err(e) = p.update(&gamepad) {
                 tracing::error!("Controller update error: {e}");
