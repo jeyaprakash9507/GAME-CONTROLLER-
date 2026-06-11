@@ -4,6 +4,10 @@ mod bluetooth;
 mod file_rx;
 mod input;
 mod protocol;
+mod interpolation;
+mod mouse_accel;
+mod response_curve;
+mod stats;
 
 use std::sync::Arc;
 use anyhow::{Context, Result};
@@ -16,6 +20,26 @@ const INPUT_CHANNEL_CAP: usize = 512;
 
 enum ControlMsg {
     Gamepad(GamepadPayload),
+    Binary(InputPacket),
+}
+
+const SPIN_BUDGET_MS: u64 = 2;
+
+fn precise_sleep(duration: std::time::Duration) {
+    if duration.is_zero() { return; }
+    let deadline = std::time::Instant::now() + duration;
+    let sleep_until = if duration > std::time::Duration::from_millis(SPIN_BUDGET_MS) {
+        deadline - std::time::Duration::from_millis(SPIN_BUDGET_MS)
+    } else {
+        std::time::Instant::now()
+    };
+    let now = std::time::Instant::now();
+    if now < sleep_until {
+        std::thread::sleep(sleep_until - now);
+    }
+    while std::time::Instant::now() < deadline {
+        std::hint::spin_loop();
+    }
 }
 
 #[tokio::main]
@@ -58,7 +82,22 @@ async fn main() -> Result<()> {
         };
         let location = info.location().map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column())).unwrap_or_else(|| "unknown".to_string());
         tracing::error!("PANIC at {}: {}", location, msg);
+        mouse_accel::emergency_cleanup();
     }));
+
+    ctrlc::set_handler(move || {
+        tracing::info!("Ctrl+C received, cleaning up...");
+        mouse_accel::emergency_cleanup();
+        std::process::exit(0);
+    }).expect("Error setting Ctrl-C handler");
+
+    // Optimization 2: Elevate Process Priority and Timer Resolution
+    unsafe {
+        use windows::Win32::System::Threading::*;
+        use windows::Win32::Media::timeBeginPeriod;
+        let _ = SetPriorityClass(GetCurrentProcess(), REALTIME_PRIORITY_CLASS);
+        let _ = timeBeginPeriod(1);
+    }
 
     info!("Phone Controller Server v4 (Bluetooth RFCOMM) starting…");
 
@@ -137,6 +176,7 @@ async fn handle_client(
     };
 
     info!("Handling client: {}", device_key);
+    mouse_accel::disable_mouse_accel();
 
     let mut last_fps_time = std::time::Instant::now();
     let mut current_fps: u8 = 0;
@@ -181,6 +221,9 @@ async fn handle_client(
             use windows::Win32::System::Threading::{SetThreadPriority, GetCurrentThread, THREAD_PRIORITY_TIME_CRITICAL};
             let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
         }
+        
+        let mut buf = vec![0u8; 65536];
+        
         loop {
             // Read 2-byte length header
             let load_result = reader.LoadAsync(2)?.await;
@@ -202,17 +245,16 @@ async fn handle_client(
             if reader.UnconsumedBufferLength()? < length as u32 {
                 break;
             }
-            let mut buf = vec![0u8; length];
-            reader.ReadBytes(&mut buf)?;
+            reader.ReadBytes(&mut buf[..length])?;
 
-            if buf.is_empty() {
+            if length == 0 {
                 continue;
             }
 
             let ptype = buf[0];
-            let payload = buf[1..].to_vec();
+            let payload = &buf[1..length];
 
-            match parse_payload(ptype, &payload) {
+            match parse_payload(ptype, payload) {
                 Ok(Some(Packet::Stats(timestamp))) => {
                     let mut reply_pkt = vec![PKT_STATS];
                     reply_pkt.extend_from_slice(&timestamp.to_le_bytes());
@@ -226,9 +268,12 @@ async fn handle_client(
                 Ok(Some(Packet::Gamepad(gp))) => {
                     let _ = input_tx.try_send(ControlMsg::Gamepad(gp));
                 }
+                Ok(Some(Packet::BinaryInput(bp))) => {
+                    let _ = input_tx.try_send(ControlMsg::Binary(bp));
+                }
                 Ok(Some(Packet::Mouse(mp))) => {
                     if mp.dx != 0 || mp.dy != 0 {
-                        input::mouse_move(mp.dx as i32, mp.dy as i32);
+                        input::mouse_move(mp.dx as f64, mp.dy as f64);
                     }
                     input::apply_mouse_buttons(mouse_btn_state, mp.buttons);
                     mouse_btn_state = mp.buttons;
@@ -279,6 +324,7 @@ fn controller_thread(
     active_rumble_tx: Arc<std::sync::Mutex<Option<tokio::sync::mpsc::UnboundedSender<Vec<u8>>>>>,
 ) {
     use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
 
     let mut pad = pad;
     
@@ -301,92 +347,150 @@ fn controller_thread(
 
     let mut accum_x = 0.0;
     let mut accum_y = 0.0;
-    let mut last_update_time = std::time::Instant::now();
-    let mut last_gp: Option<GamepadPayload> = None;
+    
+    let target_hz = std::env::var("CONTROLLER_HZ")
+        .ok()
+        .and_then(|s| s.parse::<u64>().ok())
+        .unwrap_or(250);
+    let target_interval = Duration::from_micros(1_000_000 / target_hz);
+    
+    let mut perf_tracker = stats::PerfTracker::new();
+    let mut interpolator = interpolation::Interpolator::new();
+    
+    // For curve hot-reload
+    let mut curve = response_curve::ResponseCurve::from_env();
+    let mut last_curve_reload = Instant::now();
+
+    let mut r_stick_maps_to_mouse = true;
+    let mut joy_r_dpi: f64 = 3200.0;
+    
+    let mut expected_sequence: Option<u8> = None;
 
     loop {
-        let mut current_gp = None;
-        match input_rx.recv() {
-            Ok(ControlMsg::Gamepad(gp)) => {
-                current_gp = Some(gp);
-            }
-            Err(std::sync::mpsc::RecvError) => return,
-        }
+        let frame_start = Instant::now();
+        let mut packet_recv_us = 0;
+        let mut parse_us = 0;
+        
+        let receive_start = Instant::now();
 
+        // Process all available messages
         loop {
             match input_rx.try_recv() {
                 Ok(ControlMsg::Gamepad(gp)) => {
-                    current_gp = Some(gp);
+                    // Legacy V3 packet
+                    gamepad.thumb_lx = gp.lx;
+                    gamepad.thumb_ly = gp.ly;
+                    gamepad.left_trigger = gp.lt;
+                    gamepad.right_trigger = gp.rt;
+                    let mut btns = XButtons(gp.buttons);
+                    if gp.lb { btns.raw |= XButtons::LB; }
+                    if gp.rb { btns.raw |= XButtons::RB; }
+                    gamepad.buttons = btns;
+
+                    r_stick_maps_to_mouse = gp.r_stick_maps_to_mouse;
+                    joy_r_dpi = gp.joy_r_dpi as f64;
+
+                    if r_stick_maps_to_mouse {
+                        gamepad.thumb_rx = 0;
+                        gamepad.thumb_ry = 0;
+                    } else {
+                        gamepad.thumb_rx = gp.rx;
+                        gamepad.thumb_ry = gp.ry;
+                    }
+                    
+                    let stick_x = gp.rx as f64 / 32767.0;
+                    let stick_y = gp.ry as f64 / 32767.0;
+                    interpolator.update_stick(stick_x, stick_y);
+                    
+                    packet_recv_us = receive_start.elapsed().as_micros() as u64;
+                    parse_us = 1; // dummy for V3
+                }
+                Ok(ControlMsg::Binary(bp)) => {
+                    // V4 binary packet
+                    if let Some(expected) = expected_sequence {
+                        if bp.sequence != expected {
+                            let dropped = bp.sequence.wrapping_sub(expected);
+                            perf_tracker.record_drops(dropped as u64);
+                        }
+                    }
+                    expected_sequence = Some(bp.sequence.wrapping_add(1));
+                    
+                    let r_maps_mouse = (bp.flags & 0x02) != 0;
+                    let _gyro_active = (bp.flags & 0x01) != 0;
+                    
+                    r_stick_maps_to_mouse = r_maps_mouse;
+                    // Note: for binary we assume the previous DPI was stored or set via other packet,
+                    // but we can just use the existing joy_r_dpi for now.
+                    
+                    let stick_x = bp.stick_x as f64 / 32767.0;
+                    let stick_y = bp.stick_y as f64 / 32767.0;
+                    
+                    if (bp.flags & 0x04) != 0 {
+                        interpolator.update_stick(stick_x, stick_y);
+                    }
+                    
+                    if (bp.flags & 0x08) != 0 {
+                        gamepad.buttons = XButtons(bp.buttons);
+                    }
+                    
+                    if !r_stick_maps_to_mouse {
+                        gamepad.thumb_rx = bp.stick_x;
+                        gamepad.thumb_ry = bp.stick_y;
+                    } else {
+                        gamepad.thumb_rx = 0;
+                        gamepad.thumb_ry = 0;
+                    }
+                    
+                    packet_recv_us = receive_start.elapsed().as_micros() as u64;
+                    parse_us = 1; // already parsed in handle_client
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => break,
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => return,
             }
         }
-
-        if let Some(gp) = current_gp {
-            gamepad.thumb_lx = gp.lx;
-            gamepad.thumb_ly = gp.ly;
-            gamepad.left_trigger = gp.lt;
-            gamepad.right_trigger = gp.rt;
-            let mut btns = XButtons(gp.buttons);
-            if gp.lb { btns.raw |= XButtons::LB; }
-            if gp.rb { btns.raw |= XButtons::RB; }
-            gamepad.buttons = btns;
-
-            if gp.r_stick_maps_to_mouse {
-                gamepad.thumb_rx = 0;
-                gamepad.thumb_ry = 0;
-            } else {
-                gamepad.thumb_rx = gp.rx;
-                gamepad.thumb_ry = gp.ry;
-            }
-
-            last_gp = Some(gp);
+        
+        // Hot-reload response curve every 2 seconds
+        if last_curve_reload.elapsed() > Duration::from_secs(2) {
+            curve = response_curve::ResponseCurve::from_env();
+            last_curve_reload = Instant::now();
         }
 
-        let now = std::time::Instant::now();
-        let dt = now.duration_since(last_update_time).as_secs_f64();
-        last_update_time = now;
-        let safe_dt = dt.clamp(0.001, 0.050);
+        let sendinput_timer = stats::StageTimer::start();
+        
+        let safe_dt = target_interval.as_secs_f64();
 
-        if let Some(gp) = last_gp {
-            if gp.r_stick_maps_to_mouse {
-                let stick_x = gp.rx as f64 / 32767.0;
-                let stick_y = gp.ry as f64 / 32767.0;
+        if r_stick_maps_to_mouse {
+            let (stick_x, stick_y) = interpolator.sample_stick();
+            let magnitude = (stick_x * stick_x + stick_y * stick_y).sqrt();
 
-                let magnitude = (stick_x * stick_x + stick_y * stick_y).sqrt();
-                let deadzone = 0.08;
+            if magnitude > curve.deadzone {
+                let dir_x = stick_x / magnitude;
+                let dir_y = stick_y / magnitude;
 
-                if magnitude > deadzone {
-                    let normalized_mag = (magnitude - deadzone) / (1.0 - deadzone);
-                    let dir_x = stick_x / magnitude;
-                    let dir_y = stick_y / magnitude;
+                let curved_mag = curve.apply(magnitude);
 
-                    let curved_mag = normalized_mag * normalized_mag;
+                let pixels_x = dir_x * curved_mag * joy_r_dpi * safe_dt;
+                let pixels_y = -dir_y * curved_mag * joy_r_dpi * safe_dt;
 
-                    let pixels_x = dir_x * curved_mag * gp.joy_r_dpi as f64 * safe_dt;
-                    let pixels_y = -dir_y * curved_mag * gp.joy_r_dpi as f64 * safe_dt;
+                accum_x += pixels_x;
+                accum_y += pixels_y;
 
-                    accum_x += pixels_x;
-                    accum_y += pixels_y;
+                let dx = accum_x.trunc() as i32;
+                let dy = accum_y.trunc() as i32;
 
-                    let dx = accum_x.trunc() as i32;
-                    let dy = accum_y.trunc() as i32;
+                accum_x -= dx as f64;
+                accum_y -= dy as f64;
 
-                    accum_x -= dx as f64;
-                    accum_y -= dy as f64;
-
-                    if dx != 0 || dy != 0 {
-                        input::mouse_move(dx, dy);
-                    }
-                } else {
-                    accum_x = 0.0;
-                    accum_y = 0.0;
+                if dx != 0 || dy != 0 {
+                    input::mouse_move(dx as f64, dy as f64);
                 }
             } else {
                 accum_x = 0.0;
                 accum_y = 0.0;
             }
+        } else {
+            accum_x = 0.0;
+            accum_y = 0.0;
         }
 
         if let Ok(mut p) = pad.lock() {
@@ -395,5 +499,29 @@ fn controller_thread(
                 return;
             }
         }
+        
+        let sendinput_us = sendinput_timer.elapsed_us();
+        
+        // Sleep to maintain precise rate
+        let elapsed = frame_start.elapsed();
+        if elapsed < target_interval {
+            precise_sleep(target_interval - elapsed);
+        } else {
+            // Log warning if taking way too long
+            if elapsed > target_interval * 2 {
+                tracing::warn!("Frame missed target interval: took {}µs (target {}µs)", 
+                               elapsed.as_micros(), target_interval.as_micros());
+            }
+        }
+        
+        let total_us = frame_start.elapsed().as_micros() as u64;
+        let frame_id = perf_tracker.next_frame_id();
+        perf_tracker.record(stats::FrameSample {
+            frame_id,
+            packet_recv_us,
+            parse_us,
+            sendinput_us,
+            total_us,
+        });
     }
 }

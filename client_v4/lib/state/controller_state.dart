@@ -8,6 +8,7 @@ import 'package:battery_plus/battery_plus.dart';
 import 'package:crypto/crypto.dart';
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_bluetooth_serial/flutter_bluetooth_serial.dart';
 import 'package:sensors_plus/sensors_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -76,6 +77,7 @@ class JoyVector {
   final double dx, dy;
   const JoyVector(this.dx, this.dy);
   const JoyVector.zero() : dx = 0, dy = 0;
+  double get distance => sqrt(dx * dx + dy * dy);
 }
 
 enum ConnectionStatus { disconnected, connecting, connected, reconnecting, rejected }
@@ -844,7 +846,10 @@ class ControllerState extends ChangeNotifier {
           _status = ConnectionStatus.connected;
           _listenToConnection();
           WakelockPlus.enable();
-          _sendTimer = Timer.periodic(const Duration(milliseconds: 8), (_) => _send());
+          // Use MethodChannel to set high priority for the app thread
+          const channel = MethodChannel('com.example.phone_controller/priority');
+          channel.invokeMethod('setHighPriority').catchError((_) {});
+          _sendTimer = Timer.periodic(const Duration(milliseconds: 4), (_) => _send());
           _statsTimer = Timer.periodic(const Duration(seconds: 1), (_) => _sendPing());
           debugPrint('Connected to ${device.name}!');
           notifyListeners();
@@ -994,18 +999,88 @@ class ControllerState extends ChangeNotifier {
   void _send() {
     if (_connection == null || !_connection!.isConnected) return;
     if (_mode == InputMode.gamepad) {
-      _sendGamepadPacket();
+      _sendBinaryInputPacket(); // Use optimized binary protocol
     }
   }
 
   
-  void _rawSend(Uint8List packet) {
+  void _rawSend(Uint8List packet) async {
     if (_connection != null && _connection!.isConnected) {
       final len = packet.length;
       final header = Uint8List.fromList([(len >> 8) & 0xFF, len & 0xFF]);
       _connection!.output.add(header);
       _connection!.output.add(packet);
+      
+      // Optimization 7: disable packet coalescing by ensuring we wait for buffer flush
+      try {
+        await _connection!.output.allSent;
+      } catch (_) {}
     }
+  }
+
+  int _binarySequence = 0;
+
+  void _sendBinaryInputPacket() {
+    final packet = Uint8List(14); // 1 type byte + 13 data bytes
+    packet[0] = 0x09; // PKT_BINARY_INPUT
+    packet[1] = _binarySequence;
+    _binarySequence = (_binarySequence + 1) % 256;
+    
+    int flags = 0;
+    if (_gyroEnabled) flags |= 0x01;
+    if (_rStickMapsToMouse) flags |= 0x02;
+    if (_leftStick.distance > 0.01 || _rightStick.distance > 0.01) flags |= 0x04;
+    flags |= 0x08; // buttons always included for simplicity
+    
+    packet[2] = flags;
+    
+    // Apply smoothing and sensitivity
+    double alphaL = (_joyLSmooth / 100.0) * 0.95;
+    _smoothedLX = alphaL * _smoothedLX + (1 - alphaL) * _leftStick.dx;
+    _smoothedLY = alphaL * _smoothedLY + (1 - alphaL) * _leftStick.dy;
+
+    double alphaR = (_joyRSmooth / 100.0) * 0.95;
+    _smoothedRX = alphaR * _smoothedRX + (1 - alphaR) * _rightStick.dx;
+    _smoothedRY = alphaR * _smoothedRY + (1 - alphaR) * _rightStick.dy;
+
+    double dpiFactorL = (100.0 + (_joyLDpi * 3.0)) / 100.0;
+    
+    final lxClamped = _applyStickSettings(_smoothedLX, _mapSens(_joyLSens) * dpiFactorL);
+    final lyClamped = _applyStickSettings(_smoothedLY, _mapSens(_joyLSens) * dpiFactorL);
+    
+    double rxFinal, ryFinal;
+    if (_rStickMapsToMouse) {
+      rxFinal = _smoothedRX;
+      ryFinal = _smoothedRY;
+    } else {
+      double dpiFactorR = (100.0 + (_joyRDpi * 3.0)) / 100.0;
+      rxFinal = _applyStickSettings(_smoothedRX, _mapSens(_joyRSens) * dpiFactorR);
+      ryFinal = _applyStickSettings(_smoothedRY, _mapSens(_joyRSens) * dpiFactorR);
+    }
+    
+    final sx = (lxClamped * 32767).clamp(-32768, 32767).toInt();
+    final sy = (lyClamped * 32767).clamp(-32768, 32767).toInt();
+    final rx = (rxFinal * 32767).clamp(-32768, 32767).toInt();
+    final ry = (ryFinal * 32767).clamp(-32768, 32767).toInt();
+    
+    final gx = _gyroEnabled ? (_smoothedGX * 32767).clamp(-32768, 32767).toInt() : 0;
+    final gy = _gyroEnabled ? (_smoothedGY * 32767).clamp(-32768, 32767).toInt() : 0;
+    
+    packet[3] = sx & 0xFF; packet[4] = (sx >> 8) & 0xFF;
+    packet[5] = sy & 0xFF; packet[6] = (sy >> 8) & 0xFF;
+    packet[7] = gx & 0xFF; packet[8] = (gx >> 8) & 0xFF;
+    packet[9] = gy & 0xFF; packet[10] = (gy >> 8) & 0xFF;
+    
+    packet[11] = _buttons & 0xFF; 
+    packet[12] = (_buttons >> 8) & 0xFF;
+    
+    int checksum = 0;
+    for (int i = 1; i <= 12; i++) {
+      checksum ^= packet[i];
+    }
+    packet[13] = checksum;
+    
+    _rawSend(packet);
   }
 
   void _sendGamepadPacket() {

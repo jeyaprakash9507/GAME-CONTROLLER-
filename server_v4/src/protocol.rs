@@ -62,6 +62,7 @@ pub const PKT_GESTURE:    u8 = 0x03;
 pub const PKT_CLIPBOARD:  u8 = 0x04;
 pub const PKT_FILE_META:  u8 = 0x05;  // V4
 pub const PKT_FILE_CHUNK: u8 = 0x06;  // V4
+pub const PKT_BINARY_INPUT: u8 = 0x09; // V4 Optimized Path
 
 // ── Server→Client packet types ───────────────────────────────────────────────
 pub const PKT_STATS:     u8 = 0x10;
@@ -134,6 +135,18 @@ pub struct FileChunkPayload {
     pub data:     Vec<u8>,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct InputPacket {
+    pub sequence:  u8,
+    pub flags:     u8,
+    pub stick_x:   i16,
+    pub stick_y:   i16,
+    pub gyro_x:    i16,
+    pub gyro_y:    i16,
+    pub buttons:   u16,
+    pub checksum:  u8,
+}
+
 #[derive(Debug)]
 pub enum Packet {
     Gamepad(GamepadPayload),
@@ -144,6 +157,7 @@ pub enum Packet {
     FileMeta(FileMetaPayload),
     FileChunk(FileChunkPayload),
     Stats(u64), // Ping timestamp
+    BinaryInput(InputPacket),
 }
 
 /// Parse a decrypted payload (type byte + payload bytes — NO token prefix).
@@ -218,6 +232,27 @@ pub fn parse_payload(pkt_type: u8, payload: &[u8]) -> Result<Option<Packet>> {
             let chunk_id = u16::from_le_bytes([payload[0], payload[1]]);
             let data = payload[2..].to_vec();
             Ok(Some(Packet::FileChunk(FileChunkPayload { chunk_id, data })))
+        }
+        PKT_BINARY_INPUT => {
+            if payload.len() < 13 { bail!("BinaryInput payload short"); }
+            // Verify checksum
+            let mut checksum: u8 = 0;
+            for i in 0..12 {
+                checksum ^= payload[i];
+            }
+            if checksum != payload[12] {
+                bail!("BinaryInput checksum mismatch: expected {}, got {}", payload[12], checksum);
+            }
+            Ok(Some(Packet::BinaryInput(InputPacket {
+                sequence: payload[0],
+                flags: payload[1],
+                stick_x: i16::from_le_bytes([payload[2], payload[3]]),
+                stick_y: i16::from_le_bytes([payload[4], payload[5]]),
+                gyro_x: i16::from_le_bytes([payload[6], payload[7]]),
+                gyro_y: i16::from_le_bytes([payload[8], payload[9]]),
+                buttons: u16::from_le_bytes([payload[10], payload[11]]),
+                checksum: payload[12],
+            })))
         }
         _ => bail!("Unknown packet type: 0x{:02X}", pkt_type),
     }

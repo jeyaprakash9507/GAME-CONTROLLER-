@@ -10,20 +10,37 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     MAP_VIRTUAL_KEY_TYPE,
 };
 
-pub fn mouse_move(dx: i32, dy: i32) {
-    let input = INPUT {
-        r#type: INPUT_MOUSE,
-        Anonymous: INPUT_0 {
-            mi: MOUSEINPUT {
-                dx, dy,
-                mouseData: 0,
-                dwFlags: MOUSEEVENTF_MOVE,
-                time: 0,
-                dwExtraInfo: 0,
-            },
-        },
-    };
-    unsafe { SendInput(&[input], std::mem::size_of::<INPUT>() as i32); }
+static mut ACCUM_X: f64 = 0.0;
+static mut ACCUM_Y: f64 = 0.0;
+
+pub fn mouse_move(dx: f64, dy: f64) {
+    unsafe {
+        ACCUM_X += dx;
+        ACCUM_Y += dy;
+
+        let send_x = ACCUM_X as i32;
+        let send_y = ACCUM_Y as i32;
+
+        ACCUM_X -= send_x as f64;
+        ACCUM_Y -= send_y as f64;
+
+        if send_x != 0 || send_y != 0 {
+            let input = INPUT {
+                r#type: INPUT_MOUSE,
+                Anonymous: INPUT_0 {
+                    mi: MOUSEINPUT {
+                        dx: send_x,
+                        dy: send_y,
+                        mouseData: 0,
+                        dwFlags: MOUSEEVENTF_MOVE,
+                        time: 0,
+                        dwExtraInfo: 0,
+                    },
+                },
+            };
+            SendInput(&[input], std::mem::size_of::<INPUT>() as i32);
+        }
+    }
 }
 
 pub fn mouse_button(flag: MOUSE_EVENT_FLAGS) {
