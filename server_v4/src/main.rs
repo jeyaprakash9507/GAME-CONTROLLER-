@@ -23,24 +23,21 @@ enum ControlMsg {
     Binary(InputPacket),
 }
 
-const SPIN_BUDGET_MS: u64 = 2;
-
 fn precise_sleep(duration: std::time::Duration) {
-    if duration.is_zero() { return; }
-    let deadline = std::time::Instant::now() + duration;
-    let sleep_until = if duration > std::time::Duration::from_millis(SPIN_BUDGET_MS) {
-        deadline - std::time::Duration::from_millis(SPIN_BUDGET_MS)
+    let end = std::time::Instant::now() + duration;
+    let sleep_until = if duration > std::time::Duration::from_millis(2) {
+        end - std::time::Duration::from_millis(2)
     } else {
         std::time::Instant::now()
     };
-    let now = std::time::Instant::now();
-    if now < sleep_until {
-        std::thread::sleep(sleep_until - now);
+    if std::time::Instant::now() < sleep_until {
+        std::thread::sleep(sleep_until - std::time::Instant::now());
     }
-    while std::time::Instant::now() < deadline {
+    while std::time::Instant::now() < end {
         std::hint::spin_loop();
     }
 }
+
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -92,6 +89,18 @@ async fn main() -> Result<()> {
     }).expect("Error setting Ctrl-C handler");
 
     // Optimization 2: Elevate Process Priority and Timer Resolution
+    struct TimerPeriodGuard;
+    impl Drop for TimerPeriodGuard {
+        fn drop(&mut self) {
+            unsafe {
+                use windows::Win32::Media::timeEndPeriod;
+                let _ = timeEndPeriod(1);
+                tracing::info!("Timer resolution restored (timeEndPeriod(1))");
+            }
+        }
+    }
+    let _timer_guard = TimerPeriodGuard;
+
     unsafe {
         use windows::Win32::System::Threading::*;
         use windows::Win32::Media::timeBeginPeriod;
@@ -315,6 +324,9 @@ async fn handle_client(
     rumble_forwarder.abort();
     writer_task.abort();
 
+    // Optimization 11: restore mouse acceleration on normal disconnect
+    mouse_accel::restore_mouse_accel();
+
     res
 }
 
@@ -325,6 +337,12 @@ fn controller_thread(
 ) {
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
+
+    // Elevate thread priority for this input processing thread
+    unsafe {
+        use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL};
+        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+    }
 
     let mut pad = pad;
     
@@ -344,15 +362,12 @@ fn controller_thread(
 
     let pad = Arc::new(Mutex::new(pad));
     let mut gamepad = XGamepad::default();
-
-    let mut accum_x = 0.0;
-    let mut accum_y = 0.0;
     
-    let target_hz = std::env::var("CONTROLLER_HZ")
+    let mut target_hz = std::env::var("CONTROLLER_HZ")
         .ok()
         .and_then(|s| s.parse::<u64>().ok())
         .unwrap_or(250);
-    let target_interval = Duration::from_micros(1_000_000 / target_hz);
+    let mut target_interval = Duration::from_micros(1_000_000 / target_hz);
     
     let mut perf_tracker = stats::PerfTracker::new();
     let mut interpolator = interpolation::Interpolator::new();
@@ -449,9 +464,30 @@ fn controller_thread(
             }
         }
         
-        // Hot-reload response curve every 2 seconds
+        // Hot-reload response curve and target HZ every 2 seconds
         if last_curve_reload.elapsed() > Duration::from_secs(2) {
+            let prev = curve;
             curve = response_curve::ResponseCurve::from_env();
+            if curve.deadzone != prev.deadzone
+                || curve.exponent != prev.exponent
+                || curve.max_out != prev.max_out
+            {
+                tracing::info!(
+                    "Response curve updated — deadzone: {:.3} → {:.3}, exponent: {:.3} → {:.3}, max_out: {:.3} → {:.3}",
+                    prev.deadzone, curve.deadzone,
+                    prev.exponent, curve.exponent,
+                    prev.max_out,  curve.max_out,
+                );
+            }
+            let new_hz = std::env::var("CONTROLLER_HZ")
+                .ok()
+                .and_then(|s| s.parse::<u64>().ok())
+                .unwrap_or(250);
+            if new_hz != target_hz && new_hz > 0 {
+                target_hz = new_hz;
+                target_interval = Duration::from_micros(1_000_000 / target_hz);
+                tracing::info!("Target controller HZ updated to {}Hz", target_hz);
+            }
             last_curve_reload = Instant::now();
         }
 
@@ -472,25 +508,8 @@ fn controller_thread(
                 let pixels_x = dir_x * curved_mag * joy_r_dpi * safe_dt;
                 let pixels_y = -dir_y * curved_mag * joy_r_dpi * safe_dt;
 
-                accum_x += pixels_x;
-                accum_y += pixels_y;
-
-                let dx = accum_x.trunc() as i32;
-                let dy = accum_y.trunc() as i32;
-
-                accum_x -= dx as f64;
-                accum_y -= dy as f64;
-
-                if dx != 0 || dy != 0 {
-                    input::mouse_move(dx as f64, dy as f64);
-                }
-            } else {
-                accum_x = 0.0;
-                accum_y = 0.0;
+                input::mouse_move(pixels_x, pixels_y);
             }
-        } else {
-            accum_x = 0.0;
-            accum_y = 0.0;
         }
 
         if let Ok(mut p) = pad.lock() {

@@ -26,6 +26,7 @@ pub struct FrameSample {
 /// Pre-allocates sample buffer at startup for zero-allocation hot path.
 pub struct PerfTracker {
     samples: Vec<FrameSample>,
+    sort_buf: Vec<u64>,
     frame_counter: u64,
     last_report: Instant,
     report_interval_secs: f64,
@@ -56,6 +57,7 @@ impl PerfTracker {
 
         Self {
             samples: Vec::with_capacity(10_000),
+            sort_buf: Vec::with_capacity(10_000),
             frame_counter: 0,
             last_report: Instant::now(),
             report_interval_secs: 5.0,
@@ -119,15 +121,18 @@ impl PerfTracker {
             return;
         }
 
-        let mut totals: Vec<u64> = self.samples.iter().map(|s| s.total_us).collect();
-        totals.sort_unstable();
+        self.sort_buf.clear();
+        for s in &self.samples {
+            self.sort_buf.push(s.total_us);
+        }
+        self.sort_buf.sort_unstable();
 
-        let len = totals.len();
-        let avg = totals.iter().sum::<u64>() / len as u64;
-        let p50 = totals[(len as f64 * 0.50) as usize];
-        let p95 = totals[((len as f64 * 0.95) as usize).min(len - 1)];
-        let p99 = totals[((len as f64 * 0.99) as usize).min(len - 1)];
-        let max = *totals.last().unwrap();
+        let len = self.sort_buf.len();
+        let avg = self.sort_buf.iter().sum::<u64>() / len as u64;
+        let p50 = self.sort_buf[(len as f64 * 0.50) as usize];
+        let p95 = self.sort_buf[((len as f64 * 0.95) as usize).min(len - 1)];
+        let p99 = self.sort_buf[((len as f64 * 0.99) as usize).min(len - 1)];
+        let max = *self.sort_buf.last().unwrap();
 
         tracing::info!(
             "[PERF] frames={} avg={}µs p50={}µs p95={}µs p99={}µs max={}µs drops={}",

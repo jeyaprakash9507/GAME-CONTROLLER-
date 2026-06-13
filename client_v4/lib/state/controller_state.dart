@@ -970,6 +970,8 @@ class ControllerState extends ChangeNotifier {
     _accelSub?.cancel(); _accelSub = null;
     _gyroEnabled = false; _motionEnabled = false;
     WakelockPlus.disable();
+    const channel = MethodChannel('com.example.phone_controller/priority');
+    channel.invokeMethod('releaseHighPriority').catchError((_) {});
     _status = ConnectionStatus.disconnected;
     notifyListeners();
   }
@@ -999,7 +1001,7 @@ class ControllerState extends ChangeNotifier {
   void _send() {
     if (_connection == null || !_connection!.isConnected) return;
     if (_mode == InputMode.gamepad) {
-      _sendBinaryInputPacket(); // Use optimized binary protocol
+      _sendGamepadPacket(); // Use optimized binary protocol
     }
   }
 
