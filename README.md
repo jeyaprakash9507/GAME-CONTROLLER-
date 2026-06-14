@@ -1,4 +1,4 @@
-# Ultra-Low Latency Game Controller
+# Game Controller
 
 A high-performance system that turns an Android smartphone into a zero-compromise wireless gamepad, mouse, and keyboard for a Windows PC. Engineered from the ground up to achieve competitive gaming grade latency (sub-15ms) over standard Bluetooth.
 
