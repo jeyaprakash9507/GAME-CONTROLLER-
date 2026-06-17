@@ -39,6 +39,9 @@ class XBtn {
   static const int back      = 0x0020;
   static const int thumbL    = 0x0040;
   static const int thumbR    = 0x0080;
+  static const int lb        = 0x0100;  // XINPUT_GAMEPAD_LEFT_SHOULDER
+  static const int rb        = 0x0200;  // XINPUT_GAMEPAD_RIGHT_SHOULDER
+  static const int home      = 0x0400;  // XINPUT_GAMEPAD_GUIDE
   static const int a         = 0x1000;
   static const int b         = 0x2000;
   static const int x         = 0x4000;
@@ -341,14 +344,20 @@ class ControllerState extends ChangeNotifier {
   JoyVector _rightStick = const JoyVector.zero();
   double _lt = 0, _rt = 0;
   int    _buttons = 0;
-  bool   _lb = false, _rb = false;
+  // _lb/_rb are derived from _buttons bits XBtn.lb / XBtn.rb at send time.
+  // They are no longer stored separately so they flow through the full
+  // buttonDown/buttonUp pipeline (remap + macro support).
 
   void setLeftStick(JoyVector v)  { _leftStick  = v; }
   void setRightStick(JoyVector v) { _rightStick = v; }
   void setLT(double v) => _lt = v.clamp(0.0, 1.0);
   void setRT(double v) => _rt = v.clamp(0.0, 1.0);
-  void setLB(bool v)   => _lb = v;
-  void setRB(bool v)   => _rb = v;
+
+  // Reference-count for each mask: incremented by buttonDown, decremented by
+  // buttonUp. The bit in _buttons is only cleared when the count reaches zero.
+  // This prevents the duplicate-item stuck-bit bug (e.g. 'leftJoy' L3 tap and
+  // the standalone 'ls' ActionButton both sending XBtn.thumbL simultaneously).
+  final Map<int, int> _pressCount = {};
 
   void buttonDown(int mask) {
     final macroId = _activeProfile.macroMap[mask];
@@ -356,16 +365,26 @@ class ControllerState extends ChangeNotifier {
       try {
         final macro = _activeProfile.macros.firstWhere((m) => m.id == macroId);
         runMacro(macro);
-        return; // intercept the normal button press
+        return; // intercept the normal button press — do not count
       } catch (_) {}
     }
-    _buttons |= _activeProfile.remap(mask);
+    final remapped = _activeProfile.remap(mask);
+    _pressCount[remapped] = (_pressCount[remapped] ?? 0) + 1;
+    _buttons |= remapped;
   }
 
   void buttonUp(int mask) {
     if (_activeProfile.macroMap.containsKey(mask)) return; // don't send release for macro triggers
-    _buttons &= ~_activeProfile.remap(mask);
+    final remapped = _activeProfile.remap(mask);
+    final count = (_pressCount[remapped] ?? 1) - 1;
+    if (count <= 0) {
+      _pressCount.remove(remapped);
+      _buttons &= ~remapped;
+    } else {
+      _pressCount[remapped] = count;
+    }
   }
+
 
   // ── Gyroscope ──────────────────────────────────────────────────────────────
   bool _gyroEnabled = false;
@@ -985,10 +1004,6 @@ class ControllerState extends ChangeNotifier {
   double _smoothedLX = 0.0, _smoothedLY = 0.0;
   double _smoothedRX = 0.0, _smoothedRY = 0.0;
 
-  // Camera mouse accumulator — sub-pixel precision for right stick mouse mode
-  double _cameraAccumX = 0.0;
-  double _cameraAccumY = 0.0;
-  DateTime? _lastCameraSendTime;
 
   double _mapSens(int val) {
     if (val <= 50) {
@@ -1001,7 +1016,7 @@ class ControllerState extends ChangeNotifier {
   void _send() {
     if (_connection == null || !_connection!.isConnected) return;
     if (_mode == InputMode.gamepad) {
-      _sendGamepadPacket(); // Use optimized binary protocol
+      _sendBinaryInputPacket(); // Use optimized binary protocol
     }
   }
 
@@ -1023,7 +1038,7 @@ class ControllerState extends ChangeNotifier {
   int _binarySequence = 0;
 
   void _sendBinaryInputPacket() {
-    final packet = Uint8List(14); // 1 type byte + 13 data bytes
+    final packet = Uint8List(24); // 1 type byte + 23 data bytes
     packet[0] = 0x09; // PKT_BINARY_INPUT
     packet[1] = _binarySequence;
     _binarySequence = (_binarySequence + 1) % 256;
@@ -1035,52 +1050,99 @@ class ControllerState extends ChangeNotifier {
     flags |= 0x08; // buttons always included for simplicity
     
     packet[2] = flags;
-    
-    // Apply smoothing and sensitivity
+
+    // Mirror exact GamepadPacket calculations
+    double lxRaw = _leftStick.dx;
+    double lyRaw = _leftStick.dy;
+    double rxRaw = _rightStick.dx;
+    double ryRaw = _rightStick.dy;
+
+    double dpiL = 100.0 + (_joyLDpi * 3.0);
+    double dpiR = 100.0 + (_joyRDpi * 3.0);
+    double dpiFactorL = dpiL / 100.0;
+    double dpiFactorR = dpiR / 100.0;
+
     double alphaL = (_joyLSmooth / 100.0) * 0.95;
-    _smoothedLX = alphaL * _smoothedLX + (1 - alphaL) * _leftStick.dx;
-    _smoothedLY = alphaL * _smoothedLY + (1 - alphaL) * _leftStick.dy;
+    _smoothedLX = alphaL * _smoothedLX + (1 - alphaL) * lxRaw;
+    _smoothedLY = alphaL * _smoothedLY + (1 - alphaL) * lyRaw;
 
     double alphaR = (_joyRSmooth / 100.0) * 0.95;
-    _smoothedRX = alphaR * _smoothedRX + (1 - alphaR) * _rightStick.dx;
-    _smoothedRY = alphaR * _smoothedRY + (1 - alphaR) * _rightStick.dy;
-
-    double dpiFactorL = (100.0 + (_joyLDpi * 3.0)) / 100.0;
+    _smoothedRX = alphaR * _smoothedRX + (1 - alphaR) * rxRaw;
+    _smoothedRY = alphaR * _smoothedRY + (1 - alphaR) * ryRaw;
     
     final lxClamped = _applyStickSettings(_smoothedLX, _mapSens(_joyLSens) * dpiFactorL);
     final lyClamped = _applyStickSettings(_smoothedLY, _mapSens(_joyLSens) * dpiFactorL);
     
     double rxFinal, ryFinal;
     if (_rStickMapsToMouse) {
-      rxFinal = _smoothedRX;
-      ryFinal = _smoothedRY;
+      rxFinal = rxRaw;
+      ryFinal = ryRaw;
     } else {
-      double dpiFactorR = (100.0 + (_joyRDpi * 3.0)) / 100.0;
       rxFinal = _applyStickSettings(_smoothedRX, _mapSens(_joyRSens) * dpiFactorR);
       ryFinal = _applyStickSettings(_smoothedRY, _mapSens(_joyRSens) * dpiFactorR);
+      
+      double pitchDelta = ryFinal * 100.0 * 0.008;
+      if (_virtualPitch + pitchDelta > _verticalLookLimit) {
+          if (pitchDelta > 0) ryFinal = 0.0; 
+          _virtualPitch = _verticalLookLimit.toDouble();
+      } else if (_virtualPitch + pitchDelta < -_verticalLookLimit) {
+          if (pitchDelta < 0) ryFinal = 0.0;
+          _virtualPitch = -_verticalLookLimit.toDouble();
+      } else {
+          _virtualPitch += pitchDelta;
+      }
     }
     
-    final sx = (lxClamped * 32767).clamp(-32768, 32767).toInt();
-    final sy = (lyClamped * 32767).clamp(-32768, 32767).toInt();
-    final rx = (rxFinal * 32767).clamp(-32768, 32767).toInt();
-    final ry = (ryFinal * 32767).clamp(-32768, 32767).toInt();
+    final lx = (lxClamped * 32767).round().clamp(-32768, 32767);
+    final ly = (lyClamped * 32767).round().clamp(-32768, 32767);
+    final rx = (rxFinal * 32767).round().clamp(-32768, 32767);
+    final ry = (ryFinal * 32767).round().clamp(-32768, 32767);
     
-    final gx = _gyroEnabled ? (_smoothedGX * 32767).clamp(-32768, 32767).toInt() : 0;
-    final gy = _gyroEnabled ? (_smoothedGY * 32767).clamp(-32768, 32767).toInt() : 0;
+    final lt = (_lt * 255).round().clamp(0, 255);
+    final rt = (_rt * 255).round().clamp(0, 255);
     
-    packet[3] = sx & 0xFF; packet[4] = (sx >> 8) & 0xFF;
-    packet[5] = sy & 0xFF; packet[6] = (sy >> 8) & 0xFF;
-    packet[7] = gx & 0xFF; packet[8] = (gx >> 8) & 0xFF;
-    packet[9] = gy & 0xFF; packet[10] = (gy >> 8) & 0xFF;
+    final gx = _gyroEnabled ? (_smoothedGX * 32767).round().clamp(-32768, 32767) : 0;
+    final gy = _gyroEnabled ? (_smoothedGY * 32767).round().clamp(-32768, 32767) : 0;
     
-    packet[11] = _buttons & 0xFF; 
-    packet[12] = (_buttons >> 8) & 0xFF;
+    // Pack the 24-byte layout
+    packet[3] = lx & 0xFF; packet[4] = (lx >> 8) & 0xFF;
+    packet[5] = ly & 0xFF; packet[6] = (ly >> 8) & 0xFF;
+    packet[7] = rx & 0xFF; packet[8] = (rx >> 8) & 0xFF;
+    packet[9] = ry & 0xFF; packet[10] = (ry >> 8) & 0xFF;
+    
+    packet[11] = lt;
+    packet[12] = rt;
+    
+    packet[13] = _buttons & 0xFF; 
+    packet[14] = (_buttons >> 8) & 0xFF;
+    
+    packet[15] = (_buttons & XBtn.lb) != 0 ? 1 : 0;
+    packet[16] = (_buttons & XBtn.rb) != 0 ? 1 : 0;
+    
+    packet[17] = _joyRDpi & 0xFF;
+    packet[18] = (_joyRDpi >> 8) & 0xFF;
+    
+    packet[19] = gx & 0xFF; packet[20] = (gx >> 8) & 0xFF;
+    packet[21] = gy & 0xFF; packet[22] = (gy >> 8) & 0xFF;
     
     int checksum = 0;
-    for (int i = 1; i <= 12; i++) {
+    for (int i = 1; i <= 22; i++) {
       checksum ^= packet[i];
     }
-    packet[13] = checksum;
+    packet[23] = checksum;
+
+    // Deduplication optimization (skips sending unchanged states to save bandwidth)
+    bool changed = false;
+    if (_lastGamepadPacket == null || _lastGamepadPacket!.length != 24) {
+      changed = true;
+    } else {
+      for (int i = 2; i < 23; i++) { // Skip checking sequence byte and checksum byte
+        if (_lastGamepadPacket![i] != packet[i]) { changed = true; break; }
+      }
+    }
+    
+    if (!changed) return;
+    _lastGamepadPacket = Uint8List.fromList(packet);
     
     _rawSend(packet);
   }
@@ -1140,8 +1202,8 @@ class ControllerState extends ChangeNotifier {
     bd.setUint8(9,  (_lt * 255).round().clamp(0, 255));
     bd.setUint8(10, (_rt * 255).round().clamp(0, 255));
     bd.setUint16(11, _buttons, Endian.little);
-    bd.setUint8(13, _lb ? 1 : 0);
-    bd.setUint8(14, _rb ? 1 : 0);
+    bd.setUint8(13, (_buttons & XBtn.lb) != 0 ? 1 : 0);
+    bd.setUint8(14, (_buttons & XBtn.rb) != 0 ? 1 : 0);
     bd.setUint8(15, _rStickMapsToMouse ? 1 : 0);
     bd.setUint16(16, _joyRDpi, Endian.little);
     

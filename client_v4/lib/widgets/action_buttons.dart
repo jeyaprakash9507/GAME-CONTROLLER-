@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import '../state/controller_state.dart';
 
 class ActionButton extends StatefulWidget {
   final String label;
@@ -83,26 +82,3 @@ class _ActionButtonState extends State<ActionButton> {
   }
 }
 
-class ActionButtons extends StatelessWidget {
-  final void Function(int mask, bool pressed) onButton;
-  const ActionButtons({super.key, required this.onButton});
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        ActionButton(label: 'Y', color: const Color(0xFFFFD700), mask: XBtn.y, onButton: onButton),
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ActionButton(label: 'X', color: const Color(0xFF4FC3F7), mask: XBtn.x, onButton: onButton),
-            const SizedBox(width: 48, height: 48),
-            ActionButton(label: 'B', color: const Color(0xFFFF3D71), mask: XBtn.b, onButton: onButton),
-          ],
-        ),
-        ActionButton(label: 'A', color: const Color(0xFF00FF88), mask: XBtn.a, onButton: onButton),
-      ],
-    );
-  }
-}

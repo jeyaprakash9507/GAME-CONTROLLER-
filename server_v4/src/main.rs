@@ -377,7 +377,7 @@ fn controller_thread(
     let mut last_curve_reload = Instant::now();
 
     let mut r_stick_maps_to_mouse = true;
-    let mut joy_r_dpi: f64 = 3200.0;
+    let mut joy_r_dpi: f64 = 100000.0;
     
     let mut expected_sequence: Option<u8> = None;
 
@@ -430,31 +430,29 @@ fn controller_thread(
                     }
                     expected_sequence = Some(bp.sequence.wrapping_add(1));
                     
-                    let r_maps_mouse = (bp.flags & 0x02) != 0;
-                    let _gyro_active = (bp.flags & 0x01) != 0;
-                    
-                    r_stick_maps_to_mouse = r_maps_mouse;
-                    // Note: for binary we assume the previous DPI was stored or set via other packet,
-                    // but we can just use the existing joy_r_dpi for now.
-                    
-                    let stick_x = bp.stick_x as f64 / 32767.0;
-                    let stick_y = bp.stick_y as f64 / 32767.0;
-                    
-                    if (bp.flags & 0x04) != 0 {
-                        interpolator.update_stick(stick_x, stick_y);
-                    }
-                    
-                    if (bp.flags & 0x08) != 0 {
-                        gamepad.buttons = XButtons(bp.buttons);
-                    }
-                    
-                    if !r_stick_maps_to_mouse {
-                        gamepad.thumb_rx = bp.stick_x;
-                        gamepad.thumb_ry = bp.stick_y;
-                    } else {
+                    gamepad.thumb_lx = bp.lx;
+                    gamepad.thumb_ly = bp.ly;
+                    gamepad.left_trigger = bp.lt;
+                    gamepad.right_trigger = bp.rt;
+                    let mut btns = XButtons(bp.buttons);
+                    if bp.lb { btns.raw |= XButtons::LB; }
+                    if bp.rb { btns.raw |= XButtons::RB; }
+                    gamepad.buttons = btns;
+
+                    r_stick_maps_to_mouse = (bp.flags & 0x02) != 0;
+                    joy_r_dpi = bp.joy_r_dpi as f64;
+
+                    if r_stick_maps_to_mouse {
                         gamepad.thumb_rx = 0;
                         gamepad.thumb_ry = 0;
+                    } else {
+                        gamepad.thumb_rx = bp.rx;
+                        gamepad.thumb_ry = bp.ry;
                     }
+                    
+                    let stick_x = bp.rx as f64 / 32767.0;
+                    let stick_y = bp.ry as f64 / 32767.0;
+                    interpolator.update_stick(stick_x, stick_y);
                     
                     packet_recv_us = receive_start.elapsed().as_micros() as u64;
                     parse_us = 1; // already parsed in handle_client

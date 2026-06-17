@@ -77,6 +77,7 @@ pub const GAMEPAD_PAYLOAD:   usize = 17;
 pub const MOUSE_PAYLOAD:     usize = 5;
 pub const KEYBOARD_PAYLOAD:  usize = 2;
 pub const GESTURE_PAYLOAD:   usize = 3;
+pub const BINARY_INPUT_PAYLOAD: usize = 23; // 22 data bytes + 1 checksum byte
 
 pub type Token    = [u8; TOKEN_LEN];
 pub type DeviceId = [u8; DEVICE_ID_LEN];
@@ -139,11 +140,18 @@ pub struct FileChunkPayload {
 pub struct InputPacket {
     pub sequence:  u8,
     pub flags:     u8,
-    pub stick_x:   i16,
-    pub stick_y:   i16,
+    pub lx:        i16,
+    pub ly:        i16,
+    pub rx:        i16,
+    pub ry:        i16,
+    pub lt:        u8,
+    pub rt:        u8,
+    pub buttons:   u16,
+    pub lb:        bool,
+    pub rb:        bool,
+    pub joy_r_dpi: u16,
     pub gyro_x:    i16,
     pub gyro_y:    i16,
-    pub buttons:   u16,
     pub checksum:  u8,
 }
 
@@ -234,24 +242,33 @@ pub fn parse_payload(pkt_type: u8, payload: &[u8]) -> Result<Option<Packet>> {
             Ok(Some(Packet::FileChunk(FileChunkPayload { chunk_id, data })))
         }
         PKT_BINARY_INPUT => {
-            if payload.len() < 13 { bail!("BinaryInput payload short"); }
+            if payload.len() < BINARY_INPUT_PAYLOAD {
+                bail!("BinaryInput payload short: got {}, need {}", payload.len(), BINARY_INPUT_PAYLOAD);
+            }
             // Verify checksum
             let mut checksum: u8 = 0;
-            for i in 0..12 {
+            for i in 0..22 {
                 checksum ^= payload[i];
             }
-            if checksum != payload[12] {
-                bail!("BinaryInput checksum mismatch: expected {}, got {}", payload[12], checksum);
+            if checksum != payload[22] {
+                bail!("BinaryInput checksum mismatch: expected {}, got {}", payload[22], checksum);
             }
             Ok(Some(Packet::BinaryInput(InputPacket {
-                sequence: payload[0],
-                flags: payload[1],
-                stick_x: i16::from_le_bytes([payload[2], payload[3]]),
-                stick_y: i16::from_le_bytes([payload[4], payload[5]]),
-                gyro_x: i16::from_le_bytes([payload[6], payload[7]]),
-                gyro_y: i16::from_le_bytes([payload[8], payload[9]]),
-                buttons: u16::from_le_bytes([payload[10], payload[11]]),
-                checksum: payload[12],
+                sequence:  payload[0],
+                flags:     payload[1],
+                lx:        i16::from_le_bytes([payload[2],  payload[3]]),
+                ly:        i16::from_le_bytes([payload[4],  payload[5]]),
+                rx:        i16::from_le_bytes([payload[6],  payload[7]]),
+                ry:        i16::from_le_bytes([payload[8],  payload[9]]),
+                lt:        payload[10],
+                rt:        payload[11],
+                buttons:   u16::from_le_bytes([payload[12], payload[13]]),
+                lb:        payload[14] == 1,
+                rb:        payload[15] == 1,
+                joy_r_dpi: u16::from_le_bytes([payload[16], payload[17]]),
+                gyro_x:    i16::from_le_bytes([payload[18], payload[19]]),
+                gyro_y:    i16::from_le_bytes([payload[20], payload[21]]),
+                checksum:  payload[22],
             })))
         }
         _ => bail!("Unknown packet type: 0x{:02X}", pkt_type),

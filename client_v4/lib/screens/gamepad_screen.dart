@@ -142,6 +142,7 @@ class _GamepadBodyState extends State<_GamepadBody> with WidgetsBindingObserver 
       case 'back': mask = XBtn.back; break;
       case 'leftJoy': mask = XBtn.thumbL; break;
       case 'rightJoy': mask = XBtn.thumbR; break;
+      case 'home': mask = XBtn.home; break;
     }
     if (mask == null) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Cannot assign macros to this control.')));
@@ -234,7 +235,10 @@ class _GamepadBodyState extends State<_GamepadBody> with WidgetsBindingObserver 
                         switch (id) {
                           case 'lb':
                             baseW = 56; baseH = 36;
-                            child = TriggerButton(label: 'LB', onChanged: (v) => state.setLB(v > 0.5), isDigital: true);
+                            child = TriggerButton(label: 'LB', onChanged: (v) {
+                              if (v > 0.5) state.buttonDown(XBtn.lb);
+                              else         state.buttonUp(XBtn.lb);
+                            }, isDigital: true);
                             break;
                           case 'lt':
                             baseW = 56; baseH = 36;
@@ -242,7 +246,10 @@ class _GamepadBodyState extends State<_GamepadBody> with WidgetsBindingObserver 
                             break;
                           case 'rb':
                             baseW = 56; baseH = 36;
-                            child = TriggerButton(label: 'RB', onChanged: (v) => state.setRB(v > 0.5), isDigital: true);
+                            child = TriggerButton(label: 'RB', onChanged: (v) {
+                              if (v > 0.5) state.buttonDown(XBtn.rb);
+                              else         state.buttonUp(XBtn.rb);
+                            }, isDigital: true);
                             break;
                           case 'rt':
                             baseW = 56; baseH = 36;
@@ -321,7 +328,7 @@ class _GamepadBodyState extends State<_GamepadBody> with WidgetsBindingObserver 
                             break;
                           case 'home':
                             baseW = 44; baseH = 44;
-                            child = _HomeButton(onTap: () => state.buttonDown(0x0400), onRelease: () => state.buttonUp(0x0400));
+                            child = _HomeButton(onTap: () => state.buttonDown(XBtn.home), onRelease: () => state.buttonUp(XBtn.home));
                             break;
                           case 'ls':
                             child = ActionButton(label: 'LS', color: Colors.white54, mask: XBtn.thumbL, onButton: (mask, pressed) {
