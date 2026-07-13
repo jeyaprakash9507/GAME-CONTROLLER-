@@ -186,9 +186,9 @@ class ControllerState extends ChangeNotifier {
   int get joyRSmooth => _joyRSmooth;
   void setJoyRSmooth(int v) { _joyRSmooth = v.clamp(0, 100); _saveSettings(); notifyListeners(); }
 
-  int _joyLDpi = 50;
+  int _joyLDpi = 800;  // stores actual DPI value (100–10000)
   int get joyLDpi => _joyLDpi;
-  void setJoyLDpi(int v) { _joyLDpi = v.clamp(0, 100); _saveSettings(); notifyListeners(); }
+  void setJoyLDpi(int v) { _joyLDpi = v.clamp(100, 10000); _saveSettings(); notifyListeners(); }
 
   int _joyRDpi = 3200;  // stores actual DPI value (100–10000)
   int get joyRDpi => _joyRDpi;
@@ -239,7 +239,11 @@ class ControllerState extends ChangeNotifier {
 
   int _verticalLookLimit = 80;
   int get verticalLookLimit => _verticalLookLimit;
-  void setVerticalLookLimit(int v) { _verticalLookLimit = v.clamp(45, 85); _saveSettings(); notifyListeners(); }
+  void setVerticalLookLimit(int v) { _verticalLookLimit = v.clamp(45, 90); _saveSettings(); notifyListeners(); }
+
+  bool _verticalLimitDisabled = false;
+  bool get verticalLimitDisabled => _verticalLimitDisabled;
+  void toggleVerticalLimitDisabled() { _verticalLimitDisabled = !_verticalLimitDisabled; _saveSettings(); notifyListeners(); }
 
   double _virtualPitch = 0.0;
 
@@ -283,11 +287,11 @@ class ControllerState extends ChangeNotifier {
     'b': {'x': 0.92, 'y': 0.42, 'size': 1.0, 'shape': 'circle'},
     'x': {'x': 0.76, 'y': 0.42, 'size': 1.0, 'shape': 'circle'},
     'y': {'x': 0.84, 'y': 0.30, 'size': 1.0, 'shape': 'circle'},
-    'back': {'x': 0.42, 'y': 0.50, 'size': 1.0, 'shape': 'rectangle'},
-    'start': {'x': 0.58, 'y': 0.50, 'size': 1.0, 'shape': 'rectangle'},
-    'home': {'x': 0.50, 'y': 0.50, 'size': 1.0, 'shape': 'circle'},
-    'ls': {'x': 0.38, 'y': 0.48, 'size': 1.0, 'shape': 'circle'},
-    'rs': {'x': 0.62, 'y': 0.48, 'size': 1.0, 'shape': 'circle'},
+    'back': {'x': 0.38, 'y': 0.28, 'size': 0.85, 'shape': 'rectangle'},
+    'start': {'x': 0.62, 'y': 0.28, 'size': 0.85, 'shape': 'rectangle'},
+    'home': {'x': 0.50, 'y': 0.44, 'size': 0.85, 'shape': 'circle'},
+    'ls': {'x': 0.38, 'y': 0.18, 'size': 1.0, 'shape': 'circle'},
+    'rs': {'x': 0.62, 'y': 0.18, 'size': 1.0, 'shape': 'circle'},
     'macroBar': {'x': 0.50, 'y': 0.15, 'size': 1.0, 'shape': 'rectangle'},
   };
 
@@ -693,7 +697,7 @@ class ControllerState extends ChangeNotifier {
     _joyRSens = prefs.getInt('settings_joyRSens_int') ?? 50;
     _joyLSmooth = prefs.getInt('settings_joyLSmooth_int') ?? 0;
     _joyRSmooth = prefs.getInt('settings_joyRSmooth_int') ?? 0;
-    _joyLDpi = prefs.getInt('settings_joyLDpi_int') ?? 50;
+    _joyLDpi = (prefs.getInt('settings_joyLDpi_int') ?? 800).clamp(100, 10000);
     _joyRDpi = (prefs.getInt('settings_joyRDpi_int') ?? 3200).clamp(100, 10000);
     _joyDeadzone = prefs.getDouble('settings_joyDeadzone') ?? 0.08;
     _rStickMapsToMouse = prefs.getBool('settings_rStickMapsToMouse') ?? true;
@@ -706,6 +710,7 @@ class ControllerState extends ChangeNotifier {
     _mouseSpeed = prefs.getInt('settings_mouseSpeed_int') ?? 50;
     _cameraSens = prefs.getInt('settings_cameraSens_int') ?? 50;
     _verticalLookLimit = prefs.getInt('settings_verticalLookLimit_int') ?? 80;
+    _verticalLimitDisabled = prefs.getBool('settings_verticalLimitDisabled') ?? false;
     _matchMouseSpeed = prefs.getBool('settings_matchMouseSpeed') ?? false;
 
     await _loadLayoutItems();
@@ -733,6 +738,7 @@ class ControllerState extends ChangeNotifier {
     await prefs.setInt('settings_mouseSpeed_int', _mouseSpeed);
     await prefs.setInt('settings_cameraSens_int', _cameraSens);
     await prefs.setInt('settings_verticalLookLimit_int', _verticalLookLimit);
+    await prefs.setBool('settings_verticalLimitDisabled', _verticalLimitDisabled);
     await prefs.setBool('settings_matchMouseSpeed', _matchMouseSpeed);
   }
 
@@ -1057,10 +1063,8 @@ class ControllerState extends ChangeNotifier {
     double rxRaw = _rightStick.dx;
     double ryRaw = _rightStick.dy;
 
-    double dpiL = 100.0 + (_joyLDpi * 3.0);
-    double dpiR = 100.0 + (_joyRDpi * 3.0);
-    double dpiFactorL = dpiL / 100.0;
-    double dpiFactorR = dpiR / 100.0;
+    double dpiFactorL = _joyLDpi / 100.0;
+    double dpiFactorR = _joyRDpi / 100.0;
 
     double alphaL = (_joyLSmooth / 100.0) * 0.95;
     _smoothedLX = alphaL * _smoothedLX + (1 - alphaL) * lxRaw;
@@ -1081,15 +1085,19 @@ class ControllerState extends ChangeNotifier {
       rxFinal = _applyStickSettings(_smoothedRX, _mapSens(_joyRSens) * dpiFactorR);
       ryFinal = _applyStickSettings(_smoothedRY, _mapSens(_joyRSens) * dpiFactorR);
       
-      double pitchDelta = ryFinal * 100.0 * 0.008;
-      if (_virtualPitch + pitchDelta > _verticalLookLimit) {
-          if (pitchDelta > 0) ryFinal = 0.0; 
-          _virtualPitch = _verticalLookLimit.toDouble();
-      } else if (_virtualPitch + pitchDelta < -_verticalLookLimit) {
-          if (pitchDelta < 0) ryFinal = 0.0;
-          _virtualPitch = -_verticalLookLimit.toDouble();
+      if (!_verticalLimitDisabled) {
+        double pitchDelta = ryFinal * 100.0 * 0.008;
+        if (_virtualPitch + pitchDelta > _verticalLookLimit) {
+            if (pitchDelta > 0) ryFinal = 0.0;
+            _virtualPitch = _verticalLookLimit.toDouble();
+        } else if (_virtualPitch + pitchDelta < -_verticalLookLimit) {
+            if (pitchDelta < 0) ryFinal = 0.0;
+            _virtualPitch = -_verticalLookLimit.toDouble();
+        } else {
+            _virtualPitch += pitchDelta;
+        }
       } else {
-          _virtualPitch += pitchDelta;
+        _virtualPitch = 0.0; // reset tracking when limit is off
       }
     }
     
@@ -1156,10 +1164,8 @@ class ControllerState extends ChangeNotifier {
     double rxRaw = _rightStick.dx;
     double ryRaw = _rightStick.dy;
 
-    double dpiL = 100.0 + (_joyLDpi * 3.0);
-    double dpiR = 100.0 + (_joyRDpi * 3.0);
-    double dpiFactorL = dpiL / 100.0;
-    double dpiFactorR = dpiR / 100.0;
+    double dpiFactorL = _joyLDpi / 100.0;
+    double dpiFactorR = _joyRDpi / 100.0;
 
     double alphaL = (_joyLSmooth / 100.0) * 0.95;
     _smoothedLX = alphaL * _smoothedLX + (1 - alphaL) * lxRaw;
@@ -1183,15 +1189,19 @@ class ControllerState extends ChangeNotifier {
       rxFinal = _applyStickSettings(_smoothedRX, _mapSens(_joyRSens) * dpiFactorR);
       ryFinal = _applyStickSettings(_smoothedRY, _mapSens(_joyRSens) * dpiFactorR);
       
-      double pitchDelta = ryFinal * 100.0 * 0.008;
-      if (_virtualPitch + pitchDelta > _verticalLookLimit) {
-          if (pitchDelta > 0) ryFinal = 0.0; 
-          _virtualPitch = _verticalLookLimit.toDouble();
-      } else if (_virtualPitch + pitchDelta < -_verticalLookLimit) {
-          if (pitchDelta < 0) ryFinal = 0.0;
-          _virtualPitch = -_verticalLookLimit.toDouble();
+      if (!_verticalLimitDisabled) {
+        double pitchDelta = ryFinal * 100.0 * 0.008;
+        if (_virtualPitch + pitchDelta > _verticalLookLimit) {
+            if (pitchDelta > 0) ryFinal = 0.0;
+            _virtualPitch = _verticalLookLimit.toDouble();
+        } else if (_virtualPitch + pitchDelta < -_verticalLookLimit) {
+            if (pitchDelta < 0) ryFinal = 0.0;
+            _virtualPitch = -_verticalLookLimit.toDouble();
+        } else {
+            _virtualPitch += pitchDelta;
+        }
       } else {
-          _virtualPitch += pitchDelta;
+        _virtualPitch = 0.0; // reset tracking when limit is off
       }
     }
     

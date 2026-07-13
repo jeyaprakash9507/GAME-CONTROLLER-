@@ -357,7 +357,10 @@ class _SensitivityTab extends StatelessWidget {
     );
   }
 
-  Widget _sliderRow({required String label, required int value, required ValueChanged<int> onChanged, String? formatVal, double min = 0, double max = 100}) {
+  Widget _sliderRow({required String label, required int value, required ValueChanged<int> onChanged, String? formatVal, double min = 0, double max = 100, int? step}) {
+    final int divCount = step != null
+        ? ((max - min) / step).round()
+        : (max - min).round().clamp(1, 200);
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
       child: Column(
@@ -374,10 +377,10 @@ class _SensitivityTab extends StatelessWidget {
             ],
           ),
           Slider(
-            value: value.toDouble(),
+            value: value.toDouble().clamp(min, max),
             min: min,
             max: max,
-            divisions: max.toInt(),
+            divisions: divCount,
             activeColor: const Color(0xFF00E5FF),
             inactiveColor: Colors.white12,
             onChanged: (v) => onChanged(v.round()),
@@ -418,26 +421,36 @@ class _SensitivityTab extends StatelessWidget {
         _sliderRow(
           label: 'Left Stick DPI',
           value: state.joyLDpi,
+          min: 100,
+          max: 10000,
+          step: 100,
           onChanged: state.setJoyLDpi,
-          formatVal: '${100 + (state.joyLDpi * 3)} DPI',
+          formatVal: '${state.joyLDpi} DPI',
         ),
         _sliderRow(
           label: 'Right Stick Camera DPI',
           value: state.joyRDpi,
           min: 100,
           max: 10000,
+          step: 100,
           onChanged: state.setJoyRDpi,
           formatVal: '${state.joyRDpi} DPI',
         ),
         const SizedBox(height: 10),
-        _sliderRow(
-          label: 'Vertical Look Limit',
-          value: state.verticalLookLimit,
-          min: 45,
-          max: 85,
-          onChanged: state.setVerticalLookLimit,
-          formatVal: '${state.verticalLookLimit}°',
+        _switchItem(
+          label: 'Disable Vertical Look Limit (Hybrid Mode)',
+          value: state.verticalLimitDisabled,
+          onChanged: (_) => state.toggleVerticalLimitDisabled(),
         ),
+        if (!state.verticalLimitDisabled)
+          _sliderRow(
+            label: 'Vertical Look Limit',
+            value: state.verticalLookLimit,
+            min: 45,
+            max: 90,
+            onChanged: state.setVerticalLookLimit,
+            formatVal: '${state.verticalLookLimit}°',
+          ),
         const SizedBox(height: 10),
         _sliderRow(
           label: 'Stick Smoothness (L)',
